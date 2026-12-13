@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { CameraPreset, QUALITY_PRESETS, QualityPreset } from '../core/config';
+import { CameraPreset, QUALITY_PRESETS, QualityPreset, TYRE_COLORS } from '../core/config';
 import { logger } from '../core/logger';
 import { buildMonzaCircuit, BuiltCircuit } from './CircuitBuilder';
+import { RaceSimulation, TyreCompound } from './RaceSimulation';
 import monzaData from './circuits/monza.json';
 
 export interface PerfStats {
@@ -19,6 +20,7 @@ export class SceneManager {
   private readonly camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
   private circuit: BuiltCircuit;
+  private simulation: RaceSimulation;
   private quality: QualityPreset;
   private currentPreset: CameraPreset = 'wide';
   private zoomFactor = 1.0;
@@ -30,6 +32,7 @@ export class SceneManager {
   private fpsAccum = 0;
   private lowFpsSeconds = 0;
   private onStats?: (stats: PerfStats) => void;
+  private onFrame?: (dt: number) => void;
 
   // Variabel scratch pre-allocated (Aturan Anti-Lag #5: Zero-Allocation Loop)
   private readonly _pos = new THREE.Vector3();
@@ -48,12 +51,16 @@ export class SceneManager {
 
   constructor(
     canvas: HTMLCanvasElement,
+    simulation: RaceSimulation,
     initialQuality: QualityPreset = 'balanced',
-    onStats?: (stats: PerfStats) => void
+    onStats?: (stats: PerfStats) => void,
+    onFrame?: (dt: number) => void
   ) {
     this.canvas = canvas;
+    this.simulation = simulation;
     this.quality = initialQuality;
     this.onStats = onStats;
+    this.onFrame = onFrame;
 
     this.scene.background = new THREE.Color(0x8ec5e8);
     this.scene.fog = new THREE.Fog(0x8ec5e8, 180, 420);
@@ -105,6 +112,11 @@ export class SceneManager {
   public adjustZoom(delta: number): number {
     this.zoomFactor = Math.max(0.55, Math.min(1.8, this.zoomFactor + delta));
     return Math.round(this.zoomFactor * 100);
+  }
+
+  public panBy(dx: number, dz: number): void {
+    this.dragOffsetX += dx;
+    this.dragOffsetZ += dz;
   }
 
   public setQuality(preset: QualityPreset): void {
@@ -167,6 +179,7 @@ export class SceneManager {
       const dt = Math.min((now - this.lastTime) / 1000, 0.05);
       this.lastTime = now;
 
+      this.onFrame?.(dt);
       this.updateCars(dt);
       this.updateCamera(dt);
       this.renderer.render(this.scene, this.camera);
@@ -197,15 +210,31 @@ export class SceneManager {
     this.rafId = requestAnimationFrame(tick);
   }
 
-  private updateCars(dt: number): void {
-    const curve = this.circuit.trackCurve;
-    for (const car of this.circuit.cars) {
-      car.t = (car.t + car.speed * dt) % 1;
-      curve.getPointAt(car.t, this._pos);
-      curve.getTangentAt(car.t, this._tangent).normalize();
-      this._right.crossVectors(this._tangent, this._up).normalize();
+  public updateCarTyre(driverId: number, compound: TyreCompound): void {
+    this.circuit.setCarTyreColor(driverId, TYRE_COLORS[compound]);
+  }
 
-      car.mesh.position.copy(this._pos).addScaledVector(this._right, car.laneOffset);
+  private updateCars(dt: number): void {
+    this.simulation.step(dt);
+    const trackCurve = this.circuit.trackCurve;
+    const pitCurve = this.circuit.pitCurve;
+
+    for (let i = 0; i < this.circuit.cars.length; i++) {
+      const car = this.circuit.cars[i];
+      const driver = this.simulation.drivers[i];
+      if (!driver) continue;
+
+      if (driver.pitState !== 'track') {
+        pitCurve.getPointAt(Math.min(1, Math.max(0, driver.pitT)), this._pos);
+        pitCurve.getTangentAt(Math.min(1, Math.max(0, driver.pitT)), this._tangent).normalize();
+        car.mesh.position.copy(this._pos);
+      } else {
+        trackCurve.getPointAt(driver.trackT, this._pos);
+        trackCurve.getTangentAt(driver.trackT, this._tangent).normalize();
+        this._right.crossVectors(this._tangent, this._up).normalize();
+        car.mesh.position.copy(this._pos).addScaledVector(this._right, driver.laneOffset);
+      }
+
       this._lookTarget.copy(car.mesh.position).sub(this._tangent);
       car.mesh.lookAt(this._lookTarget);
     }

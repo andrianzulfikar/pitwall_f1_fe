@@ -15,7 +15,9 @@ export interface CarUnit {
 export interface BuiltCircuit {
   group: THREE.Group;
   trackCurve: THREE.CatmullRomCurve3;
+  pitCurve: THREE.CatmullRomCurve3;
   cars: CarUnit[];
+  setCarTyreColor: (carId: number, tyreColor: number) => void;
   disposables: Array<{ dispose: () => void }>;
 }
 
@@ -269,6 +271,7 @@ export function buildMonzaCircuit(treeCount: number): BuiltCircuit {
   disposables.push(treeGeo, treeMat);
 
   // 8. 20 Mobil F1
+  const wheelMats: THREE.MeshLambertMaterial[] = [];
   const cars: CarUnit[] = [];
   const tyreKeys = Object.keys(TYRE_COLORS) as Array<keyof typeof TYRE_COLORS>;
   for (let i = 0; i < 20; i++) {
@@ -277,6 +280,8 @@ export function buildMonzaCircuit(treeCount: number): BuiltCircuit {
     const team = F1_TEAMS[teamIdx];
     const tyreColor = TYRE_COLORS[tyreKeys[i % 3]];
     const carMesh = createLowPolyF1Car(team.color, tyreColor, disposables);
+    const wheelMesh = carMesh.children[carMesh.children.length - 1] as THREE.Mesh;
+    wheelMats.push(wheelMesh.material as THREE.MeshLambertMaterial);
     group.add(carMesh);
 
     cars.push({
@@ -290,5 +295,10 @@ export function buildMonzaCircuit(treeCount: number): BuiltCircuit {
     });
   }
 
-  return { group, trackCurve, cars, disposables };
+  const setCarTyreColor = (carId: number, tyreColor: number) => {
+    const mat = wheelMats[carId - 1];
+    if (mat) mat.color.setHex(tyreColor);
+  };
+
+  return { group, trackCurve, pitCurve, cars, setCarTyreColor, disposables };
 }
