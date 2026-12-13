@@ -13,7 +13,8 @@
       <div class="brand">
         <span class="brand-dot"></span>
         <span class="brand-name">PITWALL</span>
-        <span class="circuit-label">Monza 1:2 / Grand Prix</span>
+        <span class="circuit-label">Monza 1:2</span>
+        <span class="lap-pill" id="lapBadge">LAP 1 / 53</span>
       </div>
 
       <div class="camera-group" role="group" aria-label="Preset Kamera">
@@ -29,6 +30,8 @@
         <button class="icon-btn" id="zoomOutBtn" title="Zoom Out">-</button>
         <span class="zoom-label" id="zoomLabel">100%</span>
         <button class="icon-btn" id="zoomInBtn" title="Zoom In">+</button>
+        <button class="icon-btn" id="saveBtn" title="Simpan progres ke browser">Save</button>
+        <button class="icon-btn" id="loadBtn" title="Muat progres tersimpan">Load</button>
       </div>
 
       <div class="perf-group">
@@ -37,15 +40,46 @@
           <option value="balanced" selected>Balanced</option>
           <option value="high">High</option>
         </select>
+        <span class="stat-pill" id="gamepadBadge" title="Status Controller PS4 Bluetooth/USB">PS4: Off</span>
         <span class="stat-pill" id="fpsBadge">-- FPS</span>
         <span class="stat-pill" id="drawCallBadge">-- DC</span>
-        <span class="version-pill" id="versionBadge">v0.0.2</span>
+        <span class="version-pill" id="versionBadge">v0.0.3</span>
       </div>
     </header>
 
-    <div class="bottom-hint">
-      Drag untuk geser sudut · Scroll untuk zoom · Klik tombol kamera untuk pindah area
-    </div>
+    <aside class="left-panel">
+      <div class="panel-title">LIVE TIMING</div>
+      <div class="weather-box">
+        <div><strong>Clear</strong></div>
+        <div id="weatherTrack">Track 32.0°C · Water 0%</div>
+      </div>
+      <div class="timing-head">
+        <span>POS</span><span>DRV</span><span>TYR</span><span>GAP</span>
+      </div>
+      <div class="timing-body" id="timingBody"></div>
+    </aside>
+
+    <aside class="right-panel">
+      <div class="panel-title">VOLT RACING · YOUR TEAM</div>
+      <div id="teamCards" class="team-cards"></div>
+    </aside>
+
+    <footer class="bottom-dock">
+      <div class="radio-banner">
+        <div class="radio-head" id="radioSpeaker">Marino · Race Engineer · L1</div>
+        <div class="radio-msg" id="radioText">Radio check. Track is dry and clear. Keep it tidy into Turn 1.</div>
+      </div>
+      <div class="speed-bar" role="group" aria-label="Kecepatan Simulasi">
+        <button class="speed-btn" data-speed="0">||</button>
+        <button class="speed-btn active" data-speed="1">1x</button>
+        <button class="speed-btn" data-speed="2">2x</button>
+        <button class="speed-btn" data-speed="4">4x</button>
+        <button class="speed-btn" data-speed="8">8x</button>
+        <button class="speed-btn" data-speed="16">16x</button>
+        <button class="speed-btn" data-speed="32">32x</button>
+        <button class="speed-btn" data-speed="64">64x</button>
+      </div>
+    </footer>
   </div>
   <script type="module" src="/src/main.ts"></script>
 </body>
