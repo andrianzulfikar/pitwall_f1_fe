@@ -21,6 +21,9 @@ const gamepadBadge = document.getElementById('gamepadBadge')!;
 const zoomLabel = document.getElementById('zoomLabel')!;
 const versionBadge = document.getElementById('versionBadge')!;
 const qualitySelect = document.getElementById('qualitySelect') as HTMLSelectElement;
+const touchDriverCode = document.getElementById('touchDriverCode')!;
+const leftPanel = document.querySelector('.left-panel')!;
+const rightPanel = document.querySelector('.right-panel')!;
 
 versionBadge.textContent = kAppVersionLabel;
 
@@ -42,6 +45,31 @@ function setCameraByPreset(preset: CameraPreset): void {
   sceneManager.setCameraPreset(preset);
 }
 
+function switchActiveDriver(dir: -1 | 1): void {
+  const teamDrivers = sim.drivers.filter((d) => d.isPlayer);
+  const idx = teamDrivers.findIndex((d) => d.id === hud.selectedDriverId);
+  const nextIdx = (idx + dir + teamDrivers.length) % teamDrivers.length;
+  hud.selectedDriverId = teamDrivers[nextIdx].id;
+  touchDriverCode.textContent = `#${teamDrivers[nextIdx].carNumber}`;
+  hud.render();
+}
+
+function stepSelectedPace(dir: -1 | 1): void {
+  const d = sim.drivers.find((x) => x.id === hud.selectedDriverId);
+  if (!d) return;
+  const next = Math.max(0, Math.min(PACE_ORDER.length - 1, PACE_ORDER.indexOf(d.pace) + dir));
+  sim.setDriverPace(d.id, PACE_ORDER[next]);
+  hud.render();
+}
+
+function stepSelectedErs(dir: -1 | 1): void {
+  const d = sim.drivers.find((x) => x.id === hud.selectedDriverId);
+  if (!d) return;
+  const next = Math.max(0, Math.min(ERS_ORDER.length - 1, ERS_ORDER.indexOf(d.ersMode) + dir));
+  sim.setDriverErs(d.id, ERS_ORDER[next]);
+  hud.render();
+}
+
 const gamepad = new GamepadController({
   onConnectionChange: (connected) => {
     gamepadBadge.textContent = connected ? 'PS4: Ready' : 'PS4: Off';
@@ -54,27 +82,9 @@ const gamepad = new GamepadController({
         : 'Controller PS4 terputus.',
     });
   },
-  onSwitchDriver: (dir) => {
-    const teamDrivers = sim.drivers.filter((d) => d.isPlayer);
-    const idx = teamDrivers.findIndex((d) => d.id === hud.selectedDriverId);
-    const nextIdx = (idx + dir + teamDrivers.length) % teamDrivers.length;
-    hud.selectedDriverId = teamDrivers[nextIdx].id;
-    hud.render();
-  },
-  onStepPace: (dir) => {
-    const d = sim.drivers.find((x) => x.id === hud.selectedDriverId);
-    if (!d) return;
-    const next = Math.max(0, Math.min(PACE_ORDER.length - 1, PACE_ORDER.indexOf(d.pace) + dir));
-    sim.setDriverPace(d.id, PACE_ORDER[next]);
-    hud.render();
-  },
-  onStepErs: (dir) => {
-    const d = sim.drivers.find((x) => x.id === hud.selectedDriverId);
-    if (!d) return;
-    const next = Math.max(0, Math.min(ERS_ORDER.length - 1, ERS_ORDER.indexOf(d.ersMode) + dir));
-    sim.setDriverErs(d.id, ERS_ORDER[next]);
-    hud.render();
-  },
+  onSwitchDriver: switchActiveDriver,
+  onStepPace: stepSelectedPace,
+  onStepErs: stepSelectedErs,
   onToggleBox: () => {
     sim.toggleBoxRequest(hud.selectedDriverId);
     hud.render();
@@ -159,4 +169,40 @@ qualitySelect.addEventListener('change', () => {
   sceneManager.setQuality(qualitySelect.value as QualityPreset);
 });
 
-logger.info('Pitwall F1 Fase 2 + DualShock 4 ready');
+// Mobile Touch Controls & Drawers
+document.getElementById('toggleTimingBtn')!.addEventListener('click', () => {
+  leftPanel.classList.toggle('drawer-open');
+});
+document.getElementById('toggleTeamBtn')!.addEventListener('click', () => {
+  rightPanel.classList.toggle('drawer-open');
+});
+document.getElementById('toggleTouchBtn')!.addEventListener('click', () => {
+  document.body.classList.toggle('force-touch');
+});
+document.getElementById('fullscreenBtn')!.addEventListener('click', () => {
+  if (!document.fullscreenElement) {
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  } else {
+    document.exitFullscreen?.().catch(() => {});
+  }
+});
+
+document.getElementById('touchDriverBtn')!.addEventListener('click', () => switchActiveDriver(1));
+document.getElementById('touchCamBtn')!.addEventListener('click', () => {
+  setCameraByPreset(CAMERA_ORDER[(currentCamIndex + 1) % CAMERA_ORDER.length]);
+});
+document.getElementById('touchPaceDownBtn')!.addEventListener('click', () => stepSelectedPace(-1));
+document.getElementById('touchPaceUpBtn')!.addEventListener('click', () => stepSelectedPace(1));
+document.getElementById('touchErsBtn')!.addEventListener('click', () => {
+  const d = sim.drivers.find((x) => x.id === hud.selectedDriverId);
+  if (!d) return;
+  const next = (ERS_ORDER.indexOf(d.ersMode) + 1) % ERS_ORDER.length;
+  sim.setDriverErs(d.id, ERS_ORDER[next]);
+  hud.render();
+});
+document.getElementById('touchBoxBtn')!.addEventListener('click', () => {
+  sim.toggleBoxRequest(hud.selectedDriverId);
+  hud.render();
+});
+
+logger.info('Pitwall F1 Mobile Touch HUD ready');

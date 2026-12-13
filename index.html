@@ -2,7 +2,10 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0b1120" />
+  <link rel="manifest" href="/manifest.json" />
   <title>Pitwall F1 — Monza 1:2 Grand Prix</title>
 </head>
 <body>
@@ -27,6 +30,10 @@
       </div>
 
       <div class="zoom-group">
+        <button class="icon-btn" id="toggleTimingBtn" title="Buka/Tutup Live Timing">Timing</button>
+        <button class="icon-btn" id="toggleTeamBtn" title="Buka/Tutup Panel Tim">Team</button>
+        <button class="icon-btn" id="toggleTouchBtn" title="Tampilkan Tombol Sentuh">Touch</button>
+        <button class="icon-btn" id="fullscreenBtn" title="Layar Penuh">Full</button>
         <button class="icon-btn" id="zoomOutBtn" title="Zoom Out">-</button>
         <span class="zoom-label" id="zoomLabel">100%</span>
         <button class="icon-btn" id="zoomInBtn" title="Zoom In">+</button>
@@ -43,7 +50,7 @@
         <span class="stat-pill" id="gamepadBadge" title="Status Controller PS4 Bluetooth/USB">PS4: Off</span>
         <span class="stat-pill" id="fpsBadge">-- FPS</span>
         <span class="stat-pill" id="drawCallBadge">-- DC</span>
-        <span class="version-pill" id="versionBadge">v0.0.3</span>
+        <span class="version-pill" id="versionBadge">v0.0.4</span>
       </div>
     </header>
 
@@ -63,6 +70,19 @@
       <div class="panel-title">VOLT RACING · YOUR TEAM</div>
       <div id="teamCards" class="team-cards"></div>
     </aside>
+
+    <div class="touch-controls" id="touchControls">
+      <div class="touch-cluster left">
+        <button class="touch-btn" id="touchDriverBtn">DRV<br/><small id="touchDriverCode">#14</small></button>
+        <button class="touch-btn" id="touchCamBtn">CAM</button>
+      </div>
+      <div class="touch-cluster right">
+        <button class="touch-btn" id="touchPaceDownBtn">PACE -</button>
+        <button class="touch-btn" id="touchPaceUpBtn">PACE +</button>
+        <button class="touch-btn cyan" id="touchErsBtn">ERS</button>
+        <button class="touch-btn box" id="touchBoxBtn">BOX</button>
+      </div>
+    </div>
 
     <footer class="bottom-dock">
       <div class="radio-banner">
