@@ -139,6 +139,10 @@ body.force-touch .right-panel {
 .tyre-s { border: 2px solid #ef4444; color: #fca5a5; }
 .tyre-m { border: 2px solid #eab308; color: #fde047; }
 .tyre-h { border: 2px solid #f8fafc; color: #f8fafc; }
+.tyre-i { border: 2px solid #22c55e; color: #86efac; }
+.tyre-w { border: 2px solid #3b82f6; color: #93c5fd; }
+.icon-btn.warn-on { background: #ea580c; border-color: #f97316; color: #fff; }
+.icon-btn.rain-on { background: #0284c7; border-color: #38bdf8; color: #fff; }
 
 .team-cards { display: flex; flex-direction: column; gap: 10px; }
 .driver-card {
