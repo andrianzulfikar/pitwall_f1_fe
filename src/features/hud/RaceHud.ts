@@ -26,6 +26,7 @@ export class RaceHud {
   private readonly radioSpeaker: HTMLElement;
   private readonly radioText: HTMLElement;
   public selectedDriverId = 1;
+  public onCommand?: (driverId: number, action: 'pace' | 'ers' | 'tyre' | 'box', val?: string) => void;
 
   constructor(sim: RaceSimulation) {
     this.sim = sim;
@@ -67,12 +68,16 @@ export class RaceHud {
 
       if (action === 'pace') {
         this.sim.setDriverPace(driverId, target.dataset.val as PaceMode);
+        this.onCommand?.(driverId, 'pace', target.dataset.val);
       } else if (action === 'ers') {
         this.sim.setDriverErs(driverId, target.dataset.val as ErsMode);
+        this.onCommand?.(driverId, 'ers', target.dataset.val);
       } else if (action === 'tyre') {
         this.sim.setDriverNextTyre(driverId, target.dataset.val as TyreCompound);
+        this.onCommand?.(driverId, 'tyre', target.dataset.val);
       } else if (action === 'box') {
         this.sim.toggleBoxRequest(driverId);
+        this.onCommand?.(driverId, 'box');
       }
       this.render();
     });

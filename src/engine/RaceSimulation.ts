@@ -15,6 +15,7 @@ export interface DriverState {
   isPlayer: boolean;
   lap: number;
   trackT: number;
+  targetTrackT: number;
   totalProgress: number;
   speedKmh: number;
   tyreCompound: TyreCompound;
@@ -26,6 +27,7 @@ export interface DriverState {
   ersMode: ErsMode;
   pitState: PitState;
   pitT: number;
+  targetPitT: number;
   pitTimer: number;
   boxRequested: boolean;
   nextTyre: TyreCompound;
@@ -101,6 +103,7 @@ const PIT_STOP_DURATION_SEC = 2.6;
 export class RaceSimulation {
   public drivers: DriverState[] = [];
   public speedMultiplier = 1;
+  public isRemoteControlled = false;
   public totalLaps = TOTAL_LAPS;
   public trackTempC = 32.0;
   public waterPct = 0;
@@ -148,6 +151,7 @@ export class RaceSimulation {
         isPlayer,
         lap: 1,
         trackT: startT,
+        targetTrackT: startT,
         totalProgress: startT - 1,
         speedKmh: 285,
         tyreCompound: startCompound,
@@ -159,11 +163,18 @@ export class RaceSimulation {
         ersMode: 'auto',
         pitState: 'track',
         pitT: 0,
+        targetPitT: 0,
         pitTimer: 0,
         boxRequested: false,
         nextTyre: 'H',
         laneOffset: (gridIndex % 2 === 0 ? -1 : 1) * 2.1,
       });
+    }
+  }
+
+  public setPlayerTeam(teamIndex: number): void {
+    for (const d of this.drivers) {
+      d.isPlayer = d.teamIndex === teamIndex;
     }
   }
 
@@ -193,6 +204,20 @@ export class RaceSimulation {
   }
 
   public step(rawDt: number): void {
+    if (this.isRemoteControlled) {
+      const alpha = Math.min(1, Math.max(0.01, rawDt) * 12);
+      for (const d of this.drivers) {
+        if (d.pitState !== 'track') {
+          d.pitT += (d.targetPitT - d.pitT) * alpha;
+        } else {
+          let diff = d.targetTrackT - d.trackT;
+          if (diff < -0.5) diff += 1;
+          if (diff > 0.5) diff -= 1;
+          d.trackT = (d.trackT + diff * alpha + 1) % 1;
+        }
+      }
+      return;
+    }
     if (this.speedMultiplier <= 0) return;
     const simDt = Math.min(rawDt, 0.05) * this.speedMultiplier;
     const subSteps = this.speedMultiplier >= 16 ? 4 : 1;

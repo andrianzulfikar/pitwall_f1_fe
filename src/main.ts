@@ -1,10 +1,11 @@
 import './style.css';
-import { CameraPreset, kAppVersionLabel, QualityPreset } from './core/config';
+import { CameraPreset, F1_TEAMS, kAppVersionLabel, QualityPreset } from './core/config';
 import { GamepadController } from './core/GamepadController';
 import { installGlobalErrorHandlers, logger } from './core/logger';
 import { ErsMode, PaceMode, RaceSimulation, TyreCompound } from './engine/RaceSimulation';
 import { SceneManager } from './engine/SceneManager';
 import { RaceHud } from './features/hud/RaceHud';
+import { MultiplayerService } from './services/MultiplayerService';
 
 const SAVE_STORAGE_KEY = 'pitwall_f1_save_v1';
 const CAMERA_ORDER: CameraPreset[] = ['line', 'wide', 'follow', 'pit', 'paddock', 'circuit'];
@@ -17,6 +18,9 @@ installGlobalErrorHandlers();
 const canvas = document.getElementById('race-canvas') as HTMLCanvasElement;
 const fpsBadge = document.getElementById('fpsBadge')!;
 const drawCallBadge = document.getElementById('drawCallBadge')!;
+const netBadge = document.getElementById('netBadge')!;
+const onlineBtn = document.getElementById('onlineBtn')!;
+const spectateBtn = document.getElementById('spectateBtn')!;
 const gamepadBadge = document.getElementById('gamepadBadge')!;
 const zoomLabel = document.getElementById('zoomLabel')!;
 const versionBadge = document.getElementById('versionBadge')!;
@@ -31,6 +35,7 @@ let hud: RaceHud;
 let sceneManager: SceneManager;
 let currentCamIndex = 1;
 let lastActiveSpeed = 1;
+const mp = new MultiplayerService();
 
 const sim = new RaceSimulation(
   (radioMsg) => hud?.showRadio(radioMsg),
@@ -59,6 +64,7 @@ function stepSelectedPace(dir: -1 | 1): void {
   if (!d) return;
   const next = Math.max(0, Math.min(PACE_ORDER.length - 1, PACE_ORDER.indexOf(d.pace) + dir));
   sim.setDriverPace(d.id, PACE_ORDER[next]);
+  mp.sendCommand(d.id, 'pace', PACE_ORDER[next]);
   hud.render();
 }
 
@@ -67,6 +73,7 @@ function stepSelectedErs(dir: -1 | 1): void {
   if (!d) return;
   const next = Math.max(0, Math.min(ERS_ORDER.length - 1, ERS_ORDER.indexOf(d.ersMode) + dir));
   sim.setDriverErs(d.id, ERS_ORDER[next]);
+  mp.sendCommand(d.id, 'ers', ERS_ORDER[next]);
   hud.render();
 }
 
@@ -87,6 +94,7 @@ const gamepad = new GamepadController({
   onStepErs: stepSelectedErs,
   onToggleBox: () => {
     sim.toggleBoxRequest(hud.selectedDriverId);
+    mp.sendCommand(hud.selectedDriverId, 'box');
     hud.render();
   },
   onCycleTyre: () => {
@@ -94,6 +102,7 @@ const gamepad = new GamepadController({
     if (!d) return;
     const next = (TYRE_ORDER.indexOf(d.nextTyre) + 1) % TYRE_ORDER.length;
     sim.setDriverNextTyre(d.id, TYRE_ORDER[next]);
+    mp.sendCommand(d.id, 'tyre', TYRE_ORDER[next]);
     hud.render();
   },
   onCycleCamera: () => {
@@ -128,6 +137,51 @@ sceneManager = new SceneManager(
 );
 
 hud = new RaceHud(sim);
+hud.onCommand = (driverId, action, val) => mp.sendCommand(driverId, action, val);
+
+async function joinLiveRace(mode: 'player' | 'spectator'): Promise<void> {
+  if (mp.isConnected()) {
+    mp.disconnect();
+    sim.isRemoteControlled = false;
+    sim.setPlayerTeam(0);
+    netBadge.textContent = 'Offline';
+    netBadge.classList.remove('gamepad-on');
+    onlineBtn.textContent = 'Online';
+    return;
+  }
+
+  netBadge.textContent = 'Connecting...';
+  try {
+    await mp.connect(
+      mode,
+      sim,
+      (status) => {
+        if (status.role === 'player') {
+          const teamName = F1_TEAMS[status.teamIndex]?.name ?? `Tim ${status.teamIndex + 1}`;
+          netBadge.textContent = `${teamName} (${status.activePlayers}/10)`;
+          netBadge.classList.add('gamepad-on');
+          onlineBtn.textContent = 'Leave';
+        } else if (status.role === 'spectator') {
+          netBadge.textContent = `Spectator (${status.spectators})`;
+          netBadge.classList.add('gamepad-on');
+          onlineBtn.textContent = 'Leave';
+        } else {
+          netBadge.textContent = 'Offline';
+          netBadge.classList.remove('gamepad-on');
+          onlineBtn.textContent = 'Online';
+        }
+      },
+      (driverId, compound) => sceneManager.updateCarTyre(driverId, compound)
+    );
+  } catch (err) {
+    logger.error('Multiplayer connection failed', { err: String(err) });
+    netBadge.textContent = 'Offline (Err)';
+    sim.isRemoteControlled = false;
+  }
+}
+
+onlineBtn.addEventListener('click', () => void joinLiveRace('player'));
+spectateBtn.addEventListener('click', () => void joinLiveRace('spectator'));
 
 document.querySelectorAll<HTMLButtonElement>('.cam-btn').forEach((btn) => {
   btn.addEventListener('click', () => setCameraByPreset(btn.dataset.cam as CameraPreset));
