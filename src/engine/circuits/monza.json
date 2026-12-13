@@ -1,7 +1,9 @@
 {
   "id": "monza",
-  "name": "Monza 1:2 Grand Prix",
-  "trackWidth": 13,
+  "name": "Monza 1:1 Grand Prix",
+  "lengthMeters": 5793,
+  "totalLaps": 53,
+  "trackWidth": 12,
   "pitWidth": 8,
   "mainSpline": [
     [-90, 0, 20],
