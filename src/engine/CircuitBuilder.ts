@@ -254,15 +254,34 @@ export function buildMonzaCircuit(treeCount: number): BuiltCircuit {
   group.add(stand);
   disposables.push(standGeo, standMat);
 
-  // 7. Instanced Trees (1 draw call untuk semua pohon!)
+  // 7. Instanced Trees (1 draw call, dijamin bebas overlap dengan trek/pit/paddock)
+  const samplePts = [...trackCurve.getPoints(160), ...pitCurve.getPoints(30)];
+  const minClearanceSq = 18 * 18;
+  const isClearOfTrack = (px: number, pz: number): boolean => {
+    if (px > -60 && px < 60 && pz > 2 && pz < 64) return false;
+    for (const pt of samplePts) {
+      const dx = px - pt.x;
+      const dz = pz - pt.z;
+      if (dx * dx + dz * dz < minClearanceSq) return false;
+    }
+    return true;
+  };
+
   const treeGeo = new THREE.ConeGeometry(2.1, 6.5, 5);
   const treeMat = new THREE.MeshLambertMaterial({ color: 0x1f5c35, flatShading: true });
   const trees = new THREE.InstancedMesh(treeGeo, treeMat, treeCount);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < treeCount; i++) {
     const angle = (i / treeCount) * Math.PI * 2;
-    const radius = 128 + (i % 5) * 14;
-    dummy.position.set(Math.cos(angle) * radius, 3.1, -34 + Math.sin(angle) * (radius * 0.72));
+    let radius = 135 + (i % 5) * 14;
+    let tx = Math.cos(angle) * radius;
+    let tz = -34 + Math.sin(angle) * (radius * 0.72);
+    while (!isClearOfTrack(tx, tz) && radius < 260) {
+      radius += 10;
+      tx = Math.cos(angle) * radius;
+      tz = -34 + Math.sin(angle) * (radius * 0.72);
+    }
+    dummy.position.set(tx, 3.1, tz);
     dummy.scale.setScalar(0.75 + (i % 4) * 0.22);
     dummy.updateMatrix();
     trees.setMatrixAt(i, dummy.matrix);
