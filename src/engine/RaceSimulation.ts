@@ -416,11 +416,29 @@ export class RaceSimulation {
       if (!snap || snap.version !== 1 || !Array.isArray(snap.drivers) || snap.drivers.length !== 20) {
         return false;
       }
-      this.drivers = snap.drivers;
-      this.trackTempC = snap.trackTempC;
-      this.waterPct = snap.waterPct;
-      if (snap.radio) {
-        this.radio = snap.radio;
+      const clamp = (v: unknown, min: number, max: number, fallback: number): number =>
+        typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+      const validTyres: TyreCompound[] = ['S', 'M', 'H', 'I', 'W'];
+
+      this.drivers = snap.drivers.map((d, idx) => ({
+        ...d,
+        id: idx + 1,
+        tyreCompound: validTyres.includes(d.tyreCompound) ? d.tyreCompound : 'M',
+        tyreLife: clamp(d.tyreLife, 5, 100, 100),
+        tyreTemp: clamp(d.tyreTemp, 40, 130, 84),
+        fuelKg: clamp(d.fuelKg, 0.5, 110, 50),
+        ersBattery: clamp(d.ersBattery, 0, 100, 80),
+        trackT: clamp(d.trackT, 0, 1, 0),
+        targetTrackT: clamp(d.trackT, 0, 1, 0),
+      }));
+      this.trackTempC = clamp(snap.trackTempC, 10, 60, 32);
+      this.waterPct = clamp(snap.waterPct, 0, 100, 0);
+      if (snap.radio && typeof snap.radio.text === 'string') {
+        this.radio = {
+          speaker: String(snap.radio.speaker || 'Race Engineer').slice(0, 60),
+          lap: clamp(snap.radio.lap, 1, 200, 1),
+          text: snap.radio.text.slice(0, 240),
+        };
         this.onRadioChange?.(this.radio);
       }
       for (const d of this.drivers) {
