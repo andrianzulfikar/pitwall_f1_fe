@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { F1_TEAMS, TYRE_COLORS } from '../core/config';
-import { CIRCUITS, CircuitId } from './circuits';
+import { CIRCUITS, CircuitBounds, CircuitId } from './circuits';
+import { buildPitAndPaddockDetails, buildTracksideStructures } from './TracksideBuildings';
 
 export interface CarUnit {
   id: number;
@@ -10,13 +11,6 @@ export interface CarUnit {
   t: number;
   speed: number;
   laneOffset: number;
-}
-
-export interface CircuitBounds {
-  centerX: number;
-  centerZ: number;
-  span: number;
-  maxX: number;
 }
 
 export interface BuiltCircuit {
@@ -329,6 +323,10 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
   stand.position.set(-12, 3.25, 4.5);
   group.add(stand);
   disposables.push(standGeo, standMat);
+
+  // 6a. Detail Bangunan Pit, Paddock, & Bangunan Sepanjang Lintasan
+  buildPitAndPaddockDetails(group, disposables);
+  buildTracksideStructures(group, trackCurve, data, bounds, disposables);
 
   // 7. Instanced Trees (1 draw call, sebaran 1:1 di sekitar sirkuit bebas overlap)
   const treeSamplePts = [...samplePts, ...pitCurve.getPoints(40)];
