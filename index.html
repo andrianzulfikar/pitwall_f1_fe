@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pitwall F1 — Monza 1:2 Grand Prix</title>
+</head>
+<body>
+  <div id="app">
+    <canvas id="race-canvas"></canvas>
+
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">PITWALL</span>
+        <span class="circuit-label">Monza 1:2 / Grand Prix</span>
+      </div>
+
+      <div class="camera-group" role="group" aria-label="Preset Kamera">
+        <button class="cam-btn" data-cam="line">Line</button>
+        <button class="cam-btn active" data-cam="wide">Wide</button>
+        <button class="cam-btn" data-cam="follow">Follow</button>
+        <button class="cam-btn" data-cam="pit">Pit</button>
+        <button class="cam-btn" data-cam="paddock">Paddock</button>
+        <button class="cam-btn" data-cam="circuit">Circuit</button>
+      </div>
+
+      <div class="zoom-group">
+        <button class="icon-btn" id="zoomOutBtn" title="Zoom Out">-</button>
+        <span class="zoom-label" id="zoomLabel">100%</span>
+        <button class="icon-btn" id="zoomInBtn" title="Zoom In">+</button>
+      </div>
+
+      <div class="perf-group">
+        <select id="qualitySelect" aria-label="Preset Kualitas">
+          <option value="ultra-light">Ultra-Light</option>
+          <option value="balanced" selected>Balanced</option>
+          <option value="high">High</option>
+        </select>
+        <span class="stat-pill" id="fpsBadge">-- FPS</span>
+        <span class="stat-pill" id="drawCallBadge">-- DC</span>
+        <span class="version-pill" id="versionBadge">v0.0.2</span>
+      </div>
+    </header>
+
+    <div class="bottom-hint">
+      Drag untuk geser sudut · Scroll untuk zoom · Klik tombol kamera untuk pindah area
+    </div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,294 @@
+import * as THREE from 'three';
+import { F1_TEAMS, TYRE_COLORS } from '../core/config';
+import monzaData from './circuits/monza.json';
+
+export interface CarUnit {
+  id: number;
+  teamIndex: number;
+  driverCode: string;
+  mesh: THREE.Group;
+  t: number;
+  speed: number;
+  laneOffset: number;
+}
+
+export interface BuiltCircuit {
+  group: THREE.Group;
+  trackCurve: THREE.CatmullRomCurve3;
+  cars: CarUnit[];
+  disposables: Array<{ dispose: () => void }>;
+}
+
+/**
+ * Membangun ribbon mesh jalan mengikuti kurva spline tanpa file model 3D eksternal.
+ */
+function createRibbonGeometry(
+  curve: THREE.CatmullRomCurve3,
+  segments: number,
+  width: number,
+  yOffset: number
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const halfW = width * 0.5;
+  const up = new THREE.Vector3(0, 1, 0);
+
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const pt = curve.getPointAt(t);
+    const tangent = curve.getTangentAt(t).normalize();
+    const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
+
+    const leftPt = pt.clone().addScaledVector(right, -halfW);
+    const rightPt = pt.clone().addScaledVector(right, halfW);
+    positions.push(leftPt.x, yOffset, leftPt.z, rightPt.x, yOffset, rightPt.z);
+
+    if (i < segments) {
+      const base = i * 2;
+      indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Merakit 1 mobil F1 low-poly prosedural (~300 segitiga) + blob shadow.
+ */
+function createLowPolyF1Car(
+  teamColor: number,
+  tyreColor: number,
+  disposables: Array<{ dispose: () => void }>
+): THREE.Group {
+  const car = new THREE.Group();
+
+  const bodyMat = new THREE.MeshLambertMaterial({ color: teamColor, flatShading: true });
+  const darkMat = new THREE.MeshLambertMaterial({ color: 0x1e293b, flatShading: true });
+  const tyreMat = new THREE.MeshLambertMaterial({ color: tyreColor, flatShading: true });
+  const shadowMat = new THREE.MeshBasicMaterial({
+    color: 0x090d16,
+    transparent: true,
+    opacity: 0.45,
+  });
+  disposables.push(bodyMat, darkMat, tyreMat, shadowMat);
+
+  // Blob shadow (beban GPU ~0%)
+  const shadowGeo = new THREE.PlaneGeometry(2.3, 4.8);
+  shadowGeo.rotateX(-Math.PI / 2);
+  const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+  shadow.position.y = 0.04;
+  car.add(shadow);
+
+  // Chassis + nose
+  const chassisGeo = new THREE.BoxGeometry(1.1, 0.42, 3.6);
+  const chassis = new THREE.Mesh(chassisGeo, bodyMat);
+  chassis.position.set(0, 0.36, 0);
+  car.add(chassis);
+
+  // Sidepods
+  const podGeo = new THREE.BoxGeometry(1.65, 0.34, 1.5);
+  const pods = new THREE.Mesh(podGeo, bodyMat);
+  pods.position.set(0, 0.32, 0.15);
+  car.add(pods);
+
+  // Front & Rear Wings
+  const fWingGeo = new THREE.BoxGeometry(1.9, 0.1, 0.48);
+  const fWing = new THREE.Mesh(fWingGeo, darkMat);
+  fWing.position.set(0, 0.2, -1.85);
+  car.add(fWing);
+
+  const rWingGeo = new THREE.BoxGeometry(1.5, 0.12, 0.45);
+  const rWing = new THREE.Mesh(rWingGeo, darkMat);
+  rWing.position.set(0, 0.82, 1.68);
+  car.add(rWing);
+
+  // Halo + Cockpit
+  const haloGeo = new THREE.BoxGeometry(0.45, 0.24, 0.7);
+  const halo = new THREE.Mesh(haloGeo, darkMat);
+  halo.position.set(0, 0.65, -0.15);
+  car.add(halo);
+
+  // 4 Wheels
+  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.32, 10);
+  wheelGeo.rotateZ(Math.PI / 2);
+  const wheelOffsets: Array<[number, number, number]> = [
+    [-0.86, 0.34, -1.2],
+    [0.86, 0.34, -1.2],
+    [-0.9, 0.34, 1.18],
+    [0.9, 0.34, 1.18],
+  ];
+  for (const [wx, wy, wz] of wheelOffsets) {
+    const wheel = new THREE.Mesh(wheelGeo, tyreMat);
+    wheel.position.set(wx, wy, wz);
+    car.add(wheel);
+  }
+
+  disposables.push(shadowGeo, chassisGeo, podGeo, fWingGeo, rWingGeo, haloGeo, wheelGeo);
+  return car;
+}
+
+/**
+ * Membangun seluruh diorama Sirkuit Monza: lintasan, pit lane, 10 garasi,
+ * paddock, grandstand, instanced trees, dan 20 mobil F1.
+ */
+export function buildMonzaCircuit(treeCount: number): BuiltCircuit {
+  const group = new THREE.Group();
+  const disposables: Array<{ dispose: () => void }> = [];
+
+  // 1. Ground terrain
+  const groundGeo = new THREE.PlaneGeometry(520, 420);
+  groundGeo.rotateX(-Math.PI / 2);
+  const groundMat = new THREE.MeshLambertMaterial({ color: 0x3f7d4d, flatShading: true });
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.position.set(5, -0.05, -35);
+  group.add(ground);
+  disposables.push(groundGeo, groundMat);
+
+  // 2. Main Track & Pit Spline
+  const mainPts = monzaData.mainSpline.map(([x, y, z]) => new THREE.Vector3(x, y, z));
+  const trackCurve = new THREE.CatmullRomCurve3(mainPts, true, 'catmullrom', 0.45);
+
+  const kerbGeo = createRibbonGeometry(trackCurve, 220, monzaData.trackWidth + 2.4, 0.01);
+  const kerbMat = new THREE.MeshLambertMaterial({ color: 0xd93829, flatShading: true });
+  group.add(new THREE.Mesh(kerbGeo, kerbMat));
+  disposables.push(kerbGeo, kerbMat);
+
+  const asphaltGeo = createRibbonGeometry(trackCurve, 220, monzaData.trackWidth, 0.025);
+  const asphaltMat = new THREE.MeshLambertMaterial({ color: 0x2b3240, flatShading: true });
+  group.add(new THREE.Mesh(asphaltGeo, asphaltMat));
+  disposables.push(asphaltGeo, asphaltMat);
+
+  const racingLineGeo = createRibbonGeometry(trackCurve, 220, 0.35, 0.035);
+  const racingLineMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.32,
+  });
+  group.add(new THREE.Mesh(racingLineGeo, racingLineMat));
+  disposables.push(racingLineGeo, racingLineMat);
+
+  // Pit lane
+  const pitPts = monzaData.pitSpline.map(([x, y, z]) => new THREE.Vector3(x, y, z));
+  const pitCurve = new THREE.CatmullRomCurve3(pitPts, false);
+  const pitGeo = createRibbonGeometry(pitCurve, 40, monzaData.pitWidth, 0.022);
+  const pitMesh = new THREE.Mesh(pitGeo, asphaltMat);
+  group.add(pitMesh);
+  disposables.push(pitGeo);
+
+  // 3. Start/Finish Gantry + 5 FIA Lights
+  const gantryMat = new THREE.MeshLambertMaterial({ color: 0x0f172a, flatShading: true });
+  const pillarGeo = new THREE.BoxGeometry(0.9, 7.5, 0.9);
+  const beamGeo = new THREE.BoxGeometry(1.2, 1.4, monzaData.trackWidth + 4);
+  const gantry = new THREE.Group();
+  const pLeft = new THREE.Mesh(pillarGeo, gantryMat);
+  pLeft.position.set(0, 3.75, -monzaData.trackWidth * 0.5 - 1.4);
+  const pRight = new THREE.Mesh(pillarGeo, gantryMat);
+  pRight.position.set(0, 3.75, monzaData.trackWidth * 0.5 + 1.4);
+  const beam = new THREE.Mesh(beamGeo, gantryMat);
+  beam.position.set(0, 7.2, 0);
+  gantry.add(pLeft, pRight, beam);
+
+  const lightGeo = new THREE.SphereGeometry(0.32, 8, 8);
+  const lightMat = new THREE.MeshBasicMaterial({ color: 0x10b981 });
+  for (let i = -2; i <= 2; i++) {
+    const light = new THREE.Mesh(lightGeo, lightMat);
+    light.position.set(-0.65, 7.2, i * 1.15);
+    gantry.add(light);
+  }
+  gantry.position.set(8, 0, 20);
+  group.add(gantry);
+  disposables.push(gantryMat, pillarGeo, beamGeo, lightGeo, lightMat);
+
+  // 4. 10 Team Garages (atap berwarna per tim) + Pit Wall
+  const garageBodyGeo = new THREE.BoxGeometry(8.5, 3.8, 7.2);
+  const garageRoofGeo = new THREE.BoxGeometry(9.0, 0.5, 7.6);
+  const garageWallMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, flatShading: true });
+  disposables.push(garageBodyGeo, garageRoofGeo, garageWallMat);
+
+  F1_TEAMS.forEach((team, idx) => {
+    const xPos = -48 + idx * 9.8;
+    const body = new THREE.Mesh(garageBodyGeo, garageWallMat);
+    body.position.set(xPos, 1.9, 39.5);
+    const roofMat = new THREE.MeshLambertMaterial({ color: team.roofColor, flatShading: true });
+    const roof = new THREE.Mesh(garageRoofGeo, roofMat);
+    roof.position.set(xPos, 4.05, 39.5);
+    group.add(body, roof);
+    disposables.push(roofMat);
+  });
+
+  // Pit wall
+  const pitWallGeo = new THREE.BoxGeometry(96, 1.1, 0.8);
+  const pitWallMat = new THREE.MeshLambertMaterial({ color: 0x1e293b, flatShading: true });
+  const pitWall = new THREE.Mesh(pitWallGeo, pitWallMat);
+  pitWall.position.set(-4, 0.55, 27.5);
+  group.add(pitWall);
+  disposables.push(pitWallGeo, pitWallMat);
+
+  // 5. Paddock Hospitality (Motorhomes, Tents, Umbrellas)
+  const tentGeo = new THREE.ConeGeometry(2.8, 2.2, 6);
+  const tentColors = [0xef4444, 0x3b82f6, 0xf8fafc, 0x10b981];
+  for (let i = 0; i < 8; i++) {
+    const tMat = new THREE.MeshLambertMaterial({
+      color: tentColors[i % tentColors.length],
+      flatShading: true,
+    });
+    const tent = new THREE.Mesh(tentGeo, tMat);
+    tent.position.set(-42 + i * 11, 1.6, 52 + (i % 2) * 6);
+    group.add(tent);
+    disposables.push(tMat);
+  }
+  disposables.push(tentGeo);
+
+  // 6. Main Grandstand (seberang pit lane)
+  const standGeo = new THREE.BoxGeometry(78, 6.5, 11);
+  const standMat = new THREE.MeshLambertMaterial({ color: 0x334155, flatShading: true });
+  const stand = new THREE.Mesh(standGeo, standMat);
+  stand.position.set(-12, 3.25, 4.5);
+  group.add(stand);
+  disposables.push(standGeo, standMat);
+
+  // 7. Instanced Trees (1 draw call untuk semua pohon!)
+  const treeGeo = new THREE.ConeGeometry(2.1, 6.5, 5);
+  const treeMat = new THREE.MeshLambertMaterial({ color: 0x1f5c35, flatShading: true });
+  const trees = new THREE.InstancedMesh(treeGeo, treeMat, treeCount);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < treeCount; i++) {
+    const angle = (i / treeCount) * Math.PI * 2;
+    const radius = 128 + (i % 5) * 14;
+    dummy.position.set(Math.cos(angle) * radius, 3.1, -34 + Math.sin(angle) * (radius * 0.72));
+    dummy.scale.setScalar(0.75 + (i % 4) * 0.22);
+    dummy.updateMatrix();
+    trees.setMatrixAt(i, dummy.matrix);
+  }
+  trees.instanceMatrix.needsUpdate = true;
+  group.add(trees);
+  disposables.push(treeGeo, treeMat);
+
+  // 8. 20 Mobil F1
+  const cars: CarUnit[] = [];
+  const tyreKeys = Object.keys(TYRE_COLORS) as Array<keyof typeof TYRE_COLORS>;
+  for (let i = 0; i < 20; i++) {
+    const teamIdx = Math.floor(i / 2);
+    const driverSlot = i % 2;
+    const team = F1_TEAMS[teamIdx];
+    const tyreColor = TYRE_COLORS[tyreKeys[i % 3]];
+    const carMesh = createLowPolyF1Car(team.color, tyreColor, disposables);
+    group.add(carMesh);
+
+    cars.push({
+      id: i + 1,
+      teamIndex: teamIdx,
+      driverCode: team.drivers[driverSlot],
+      mesh: carMesh,
+      t: (0.98 - i * 0.012 + 1) % 1,
+      speed: 0.022 + (i % 5) * 0.0008,
+      laneOffset: (i % 2 === 0 ? -1 : 1) * 2.1,
+    });
+  }
+
+  return { group, trackCurve, cars, disposables };
+}
