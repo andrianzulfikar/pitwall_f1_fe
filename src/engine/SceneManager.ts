@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CameraPreset, QUALITY_PRESETS, QualityPreset, TYRE_COLORS } from '../core/config';
 import { logger } from '../core/logger';
-import { buildMonzaCircuit, BuiltCircuit } from './CircuitBuilder';
+import { buildCircuit, BuiltCircuit } from './CircuitBuilder';
+import { CIRCUITS, CircuitId } from './circuits';
 import { RaceSimulation, TyreCompound } from './RaceSimulation';
-import monzaData from './circuits/monza.json';
 
 export interface PerfStats {
   fps: number;
@@ -24,6 +24,7 @@ export class SceneManager {
   private circuit: BuiltCircuit;
   private simulation: RaceSimulation;
   private quality: QualityPreset;
+  private currentCircuitId: CircuitId = 'monza';
   private currentPreset: CameraPreset = 'wide';
   private isTransitioning = false;
 
@@ -62,9 +63,9 @@ export class SceneManager {
     this.onFrame = onFrame;
 
     this.scene.background = new THREE.Color(0x8ec5e8);
-    this.scene.fog = new THREE.Fog(0x8ec5e8, 180, 420);
+    this.scene.fog = new THREE.Fog(0x8ec5e8, 1500, 5500);
 
-    this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.5, 650);
+    this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.5, 6000);
     this.renderer = this.createRenderer(initialQuality);
 
     this.controls = new OrbitControls(this.camera, this.canvas);
@@ -72,7 +73,7 @@ export class SceneManager {
     this.controls.dampingFactor = 0.08;
     this.controls.maxPolarAngle = Math.PI * 0.46;
     this.controls.minDistance = 14;
-    this.controls.maxDistance = 280;
+    this.controls.maxDistance = 3200;
     this.controls.touches = {
       ONE: THREE.TOUCH.ROTATE,
       TWO: THREE.TOUCH.DOLLY_PAN,
@@ -82,7 +83,7 @@ export class SceneManager {
     });
 
     this.setupLights();
-    this.circuit = buildMonzaCircuit(QUALITY_PRESETS[initialQuality].treeCount);
+    this.circuit = buildCircuit(this.currentCircuitId, QUALITY_PRESETS[initialQuality].treeCount);
     this.scene.add(this.circuit.group);
 
     this.setCameraPreset('wide');
@@ -115,6 +116,21 @@ export class SceneManager {
     this.scene.add(hemi, dir);
   }
 
+  public loadCircuit(circuitId: CircuitId): void {
+    if (this.currentCircuitId === circuitId) return;
+    this.scene.remove(this.circuit.group);
+    for (const item of this.circuit.disposables) {
+      item.dispose();
+    }
+    this.currentCircuitId = circuitId;
+    this.circuit = buildCircuit(circuitId, QUALITY_PRESETS[this.quality].treeCount);
+    this.scene.add(this.circuit.group);
+    this.simulation.totalLaps = CIRCUITS[circuitId].totalLaps ?? 53;
+    this.simulation.circuitLengthMeters = CIRCUITS[circuitId].lengthMeters;
+    this.setCameraPreset(this.currentPreset);
+    logger.info('Switched circuit', { circuitId, lengthMeters: CIRCUITS[circuitId].lengthMeters });
+  }
+
   public setCameraPreset(preset: CameraPreset): void {
     this.currentPreset = preset;
     this.hasFollowPos = false;
@@ -130,7 +146,15 @@ export class SceneManager {
       return;
     }
 
-    const camCfg = monzaData.cameras[preset];
+    if (preset === 'circuit') {
+      const { centerX, centerZ, span } = this.circuit.bounds;
+      this._camTargetLook.set(centerX, 0, centerZ);
+      this._camTargetPos.set(centerX, span * 0.82, centerZ + span * 0.65);
+      this.isTransitioning = true;
+      return;
+    }
+
+    const camCfg = CIRCUITS[this.currentCircuitId].cameras[preset];
     this._camTargetPos.set(camCfg.pos[0], camCfg.pos[1], camCfg.pos[2]);
     this._camTargetLook.set(camCfg.target[0], camCfg.target[1], camCfg.target[2]);
     this.isTransitioning = true;
@@ -230,6 +254,24 @@ export class SceneManager {
     this.simulation.step(dt);
     const trackCurve = this.circuit.trackCurve;
     const pitCurve = this.circuit.pitCurve;
+
+    // Sinkronisasi visual cuaca basah & langit mendung
+    const isWet = this.simulation.waterPct > 20;
+    (this.scene.background as THREE.Color).setHex(isWet ? 0x475569 : 0x8ec5e8);
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.color.setHex(isWet ? 0x475569 : 0x8ec5e8);
+    }
+    this.circuit.asphaltMat.color.setHex(isWet ? 0x161b24 : 0x2b3240);
+
+    // Safety Car
+    this.circuit.safetyCar.visible = this.simulation.safetyCarActive;
+    if (this.simulation.safetyCarActive) {
+      trackCurve.getPointAt(this.simulation.safetyCarT, this._pos);
+      trackCurve.getTangentAt(this.simulation.safetyCarT, this._tangent).normalize();
+      this.circuit.safetyCar.position.copy(this._pos);
+      this._lookTarget.copy(this._pos).sub(this._tangent);
+      this.circuit.safetyCar.lookAt(this._lookTarget);
+    }
 
     for (let i = 0; i < this.circuit.cars.length; i++) {
       const car = this.circuit.cars[i];

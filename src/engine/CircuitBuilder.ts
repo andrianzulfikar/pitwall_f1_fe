@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { F1_TEAMS, TYRE_COLORS } from '../core/config';
-import monzaData from './circuits/monza.json';
+import { CIRCUITS, CircuitId } from './circuits';
 
 export interface CarUnit {
   id: number;
@@ -12,11 +12,21 @@ export interface CarUnit {
   laneOffset: number;
 }
 
+export interface CircuitBounds {
+  centerX: number;
+  centerZ: number;
+  span: number;
+  maxX: number;
+}
+
 export interface BuiltCircuit {
   group: THREE.Group;
   trackCurve: THREE.CatmullRomCurve3;
   pitCurve: THREE.CatmullRomCurve3;
   cars: CarUnit[];
+  safetyCar: THREE.Group;
+  asphaltMat: THREE.MeshLambertMaterial;
+  bounds: CircuitBounds;
   setCarTyreColor: (carId: number, tyreColor: number) => void;
   disposables: Array<{ dispose: () => void }>;
 }
@@ -43,7 +53,7 @@ function createRibbonGeometry(
 
     const leftPt = pt.clone().addScaledVector(right, -halfW);
     const rightPt = pt.clone().addScaledVector(right, halfW);
-    positions.push(leftPt.x, yOffset, leftPt.z, rightPt.x, yOffset, rightPt.z);
+    positions.push(leftPt.x, pt.y + yOffset, leftPt.z, rightPt.x, pt.y + yOffset, rightPt.z);
 
     if (i < segments) {
       const base = i * 2;
@@ -78,50 +88,50 @@ function createLowPolyF1Car(
   });
   disposables.push(bodyMat, darkMat, tyreMat, shadowMat);
 
-  // Blob shadow (beban GPU ~0%)
-  const shadowGeo = new THREE.PlaneGeometry(2.3, 4.8);
+  // Blob shadow 1:1 FIA (2.4m x 5.8m)
+  const shadowGeo = new THREE.PlaneGeometry(2.4, 5.8);
   shadowGeo.rotateX(-Math.PI / 2);
   const shadow = new THREE.Mesh(shadowGeo, shadowMat);
-  shadow.position.y = 0.04;
+  shadow.position.y = 0.05;
   car.add(shadow);
 
-  // Chassis + nose
-  const chassisGeo = new THREE.BoxGeometry(1.1, 0.42, 3.6);
+  // Chassis + nose (5.6m x 2.0m FIA 1:1)
+  const chassisGeo = new THREE.BoxGeometry(1.3, 0.5, 4.8);
   const chassis = new THREE.Mesh(chassisGeo, bodyMat);
-  chassis.position.set(0, 0.36, 0);
+  chassis.position.set(0, 0.42, 0);
   car.add(chassis);
 
   // Sidepods
-  const podGeo = new THREE.BoxGeometry(1.65, 0.34, 1.5);
+  const podGeo = new THREE.BoxGeometry(1.95, 0.4, 2.0);
   const pods = new THREE.Mesh(podGeo, bodyMat);
-  pods.position.set(0, 0.32, 0.15);
+  pods.position.set(0, 0.38, 0.2);
   car.add(pods);
 
   // Front & Rear Wings
-  const fWingGeo = new THREE.BoxGeometry(1.9, 0.1, 0.48);
+  const fWingGeo = new THREE.BoxGeometry(2.0, 0.12, 0.58);
   const fWing = new THREE.Mesh(fWingGeo, darkMat);
-  fWing.position.set(0, 0.2, -1.85);
+  fWing.position.set(0, 0.24, -2.55);
   car.add(fWing);
 
-  const rWingGeo = new THREE.BoxGeometry(1.5, 0.12, 0.45);
+  const rWingGeo = new THREE.BoxGeometry(1.6, 0.14, 0.52);
   const rWing = new THREE.Mesh(rWingGeo, darkMat);
-  rWing.position.set(0, 0.82, 1.68);
+  rWing.position.set(0, 0.96, 2.35);
   car.add(rWing);
 
   // Halo + Cockpit
-  const haloGeo = new THREE.BoxGeometry(0.45, 0.24, 0.7);
+  const haloGeo = new THREE.BoxGeometry(0.52, 0.28, 0.85);
   const halo = new THREE.Mesh(haloGeo, darkMat);
-  halo.position.set(0, 0.65, -0.15);
+  halo.position.set(0, 0.76, -0.2);
   car.add(halo);
 
   // 4 Wheels
-  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.32, 10);
+  const wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.38, 10);
   wheelGeo.rotateZ(Math.PI / 2);
   const wheelOffsets: Array<[number, number, number]> = [
-    [-0.86, 0.34, -1.2],
-    [0.86, 0.34, -1.2],
-    [-0.9, 0.34, 1.18],
-    [0.9, 0.34, 1.18],
+    [-0.98, 0.38, -1.65],
+    [0.98, 0.38, -1.65],
+    [-1.02, 0.38, 1.62],
+    [1.02, 0.38, 1.62],
   ];
   for (const [wx, wy, wz] of wheelOffsets) {
     const wheel = new THREE.Mesh(wheelGeo, tyreMat);
@@ -134,37 +144,100 @@ function createLowPolyF1Car(
 }
 
 /**
- * Membangun seluruh diorama Sirkuit Monza: lintasan, pit lane, 10 garasi,
- * paddock, grandstand, instanced trees, dan 20 mobil F1.
+ * Merakit Safety Car low-poly dengan lightbar oranye.
  */
-export function buildMonzaCircuit(treeCount: number): BuiltCircuit {
+function createSafetyCar(disposables: Array<{ dispose: () => void }>): THREE.Group {
+  const sc = new THREE.Group();
+  const bodyMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, flatShading: true });
+  const barMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+  const bodyGeo = new THREE.BoxGeometry(1.75, 0.72, 4.1);
+  const barGeo = new THREE.BoxGeometry(1.1, 0.18, 0.32);
+  const body = new THREE.Mesh(bodyGeo, bodyMat);
+  body.position.y = 0.45;
+  const bar = new THREE.Mesh(barGeo, barMat);
+  bar.position.y = 0.9;
+  sc.add(body, bar);
+  sc.visible = false;
+  disposables.push(bodyMat, barMat, bodyGeo, barGeo);
+  return sc;
+}
+
+/**
+ * Membangun seluruh diorama sirkuit (Monza/Monaco/Silverstone/Spa): lintasan,
+ * pit lane, 10 garasi, paddock, grandstand, instanced trees, Safety Car, dan 20 mobil F1.
+ */
+export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCircuit {
+  const data = CIRCUITS[circuitId];
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // 1. Ground terrain
-  const groundGeo = new THREE.PlaneGeometry(520, 420);
+  // Hitung faktor skala 1:1 (1 unit Three.js = 1 meter resmi FIA)
+  const rawPts = data.mainSpline.map(([x, y, z]) => new THREE.Vector3(x, y, z));
+  const rawCurve = new THREE.CatmullRomCurve3(rawPts, true, 'catmullrom', 0.45);
+  const scale = data.lengthMeters / rawCurve.getLength();
+
+  const mainPts = data.mainSpline.map(
+    ([x, y, z]) => new THREE.Vector3(x * scale, y * 2.5, (z - 20) * scale + 20)
+  );
+  const trackCurve = new THREE.CatmullRomCurve3(mainPts, true, 'catmullrom', 0.45);
+
+  // Hitung bounding box 1:1 untuk kamera overview, harbor water, dan sebaran pohon
+  const samplePts = trackCurve.getPoints(360);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const pt of samplePts) {
+    if (pt.x < minX) minX = pt.x;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.z < minZ) minZ = pt.z;
+    if (pt.z > maxZ) maxZ = pt.z;
+  }
+  const bounds: CircuitBounds = {
+    centerX: (minX + maxX) * 0.5,
+    centerZ: (minZ + maxZ) * 0.5,
+    span: Math.max(maxX - minX, maxZ - minZ),
+    maxX,
+  };
+
+  // 1. Ground terrain 1:1 (7km x 7km) + harbor water untuk Monaco
+  const groundGeo = new THREE.PlaneGeometry(7000, 7000);
   groundGeo.rotateX(-Math.PI / 2);
-  const groundMat = new THREE.MeshLambertMaterial({ color: 0x3f7d4d, flatShading: true });
+  const groundMat = new THREE.MeshLambertMaterial({
+    color: data.groundColor ?? 0x3f7d4d,
+    flatShading: true,
+  });
   const ground = new THREE.Mesh(groundGeo, groundMat);
-  ground.position.set(5, -0.05, -35);
+  ground.position.set(bounds.centerX, -0.15, bounds.centerZ);
   group.add(ground);
   disposables.push(groundGeo, groundMat);
 
-  // 2. Main Track & Pit Spline
-  const mainPts = monzaData.mainSpline.map(([x, y, z]) => new THREE.Vector3(x, y, z));
-  const trackCurve = new THREE.CatmullRomCurve3(mainPts, true, 'catmullrom', 0.45);
+  if (data.harborWater) {
+    const waterGeo = new THREE.PlaneGeometry(1800, 2600);
+    waterGeo.rotateX(-Math.PI / 2);
+    const waterMat = new THREE.MeshLambertMaterial({ color: 0x0284c7, flatShading: true });
+    const water = new THREE.Mesh(waterGeo, waterMat);
+    water.position.set(bounds.maxX + 980, -0.22, bounds.centerZ);
+    group.add(water);
+    disposables.push(waterGeo, waterMat);
+  }
 
-  const kerbGeo = createRibbonGeometry(trackCurve, 220, monzaData.trackWidth + 2.4, 0.01);
-  const kerbMat = new THREE.MeshLambertMaterial({ color: 0xd93829, flatShading: true, side: THREE.DoubleSide });
+  // 2. Main Track & Pit Spline (600 segmen agar halus di skala 7 km)
+  const kerbGeo = createRibbonGeometry(trackCurve, 600, data.trackWidth + 2.6, 0.01);
+  const kerbMat = new THREE.MeshLambertMaterial({
+    color: data.kerbColor ?? 0xd93829,
+    flatShading: true,
+    side: THREE.DoubleSide,
+  });
   group.add(new THREE.Mesh(kerbGeo, kerbMat));
   disposables.push(kerbGeo, kerbMat);
 
-  const asphaltGeo = createRibbonGeometry(trackCurve, 220, monzaData.trackWidth, 0.025);
+  const asphaltGeo = createRibbonGeometry(trackCurve, 600, data.trackWidth, 0.025);
   const asphaltMat = new THREE.MeshLambertMaterial({ color: 0x2b3240, flatShading: true, side: THREE.DoubleSide });
   group.add(new THREE.Mesh(asphaltGeo, asphaltMat));
   disposables.push(asphaltGeo, asphaltMat);
 
-  const racingLineGeo = createRibbonGeometry(trackCurve, 220, 0.35, 0.035);
+  const racingLineGeo = createRibbonGeometry(trackCurve, 600, 0.45, 0.035);
   const racingLineMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
@@ -174,10 +247,13 @@ export function buildMonzaCircuit(treeCount: number): BuiltCircuit {
   group.add(new THREE.Mesh(racingLineGeo, racingLineMat));
   disposables.push(racingLineGeo, racingLineMat);
 
-  // Pit lane
-  const pitPts = monzaData.pitSpline.map(([x, y, z]) => new THREE.Vector3(x, y, z));
+  // Pit lane (~320m panjang realistis di sisi garis start)
+  const pitScale = Math.min(scale, 3.2);
+  const pitPts = data.pitSpline.map(
+    ([x, y, z]) => new THREE.Vector3(x * pitScale, y * 2.5, (z - 20) * 1.3 + 20)
+  );
   const pitCurve = new THREE.CatmullRomCurve3(pitPts, false);
-  const pitGeo = createRibbonGeometry(pitCurve, 40, monzaData.pitWidth, 0.022);
+  const pitGeo = createRibbonGeometry(pitCurve, 60, data.pitWidth, 0.022);
   const pitMesh = new THREE.Mesh(pitGeo, asphaltMat);
   group.add(pitMesh);
   disposables.push(pitGeo);
@@ -185,12 +261,12 @@ export function buildMonzaCircuit(treeCount: number): BuiltCircuit {
   // 3. Start/Finish Gantry + 5 FIA Lights
   const gantryMat = new THREE.MeshLambertMaterial({ color: 0x0f172a, flatShading: true });
   const pillarGeo = new THREE.BoxGeometry(0.9, 7.5, 0.9);
-  const beamGeo = new THREE.BoxGeometry(1.2, 1.4, monzaData.trackWidth + 4);
+  const beamGeo = new THREE.BoxGeometry(1.2, 1.4, data.trackWidth + 4);
   const gantry = new THREE.Group();
   const pLeft = new THREE.Mesh(pillarGeo, gantryMat);
-  pLeft.position.set(0, 3.75, -monzaData.trackWidth * 0.5 - 1.4);
+  pLeft.position.set(0, 3.75, -data.trackWidth * 0.5 - 1.4);
   const pRight = new THREE.Mesh(pillarGeo, gantryMat);
-  pRight.position.set(0, 3.75, monzaData.trackWidth * 0.5 + 1.4);
+  pRight.position.set(0, 3.75, data.trackWidth * 0.5 + 1.4);
   const beam = new THREE.Mesh(beamGeo, gantryMat);
   beam.position.set(0, 7.2, 0);
   gantry.add(pLeft, pRight, beam);
@@ -254,12 +330,12 @@ export function buildMonzaCircuit(treeCount: number): BuiltCircuit {
   group.add(stand);
   disposables.push(standGeo, standMat);
 
-  // 7. Instanced Trees (1 draw call, dijamin bebas overlap dengan trek/pit/paddock)
-  const samplePts = [...trackCurve.getPoints(160), ...pitCurve.getPoints(30)];
-  const minClearanceSq = 18 * 18;
+  // 7. Instanced Trees (1 draw call, sebaran 1:1 di sekitar sirkuit bebas overlap)
+  const treeSamplePts = [...samplePts, ...pitCurve.getPoints(40)];
+  const minClearanceSq = 24 * 24;
   const isClearOfTrack = (px: number, pz: number): boolean => {
-    if (px > -60 && px < 60 && pz > 2 && pz < 64) return false;
-    for (const pt of samplePts) {
+    if (px > -90 && px < 90 && pz > -5 && pz < 80) return false;
+    for (const pt of treeSamplePts) {
       const dx = px - pt.x;
       const dz = pz - pt.z;
       if (dx * dx + dz * dz < minClearanceSq) return false;
@@ -267,22 +343,23 @@ export function buildMonzaCircuit(treeCount: number): BuiltCircuit {
     return true;
   };
 
-  const treeGeo = new THREE.ConeGeometry(2.1, 6.5, 5);
+  const treeGeo = new THREE.ConeGeometry(4.2, 13.0, 5);
   const treeMat = new THREE.MeshLambertMaterial({ color: 0x1f5c35, flatShading: true });
   const trees = new THREE.InstancedMesh(treeGeo, treeMat, treeCount);
   const dummy = new THREE.Object3D();
+  const baseRadius = bounds.span * 0.56;
   for (let i = 0; i < treeCount; i++) {
     const angle = (i / treeCount) * Math.PI * 2;
-    let radius = 135 + (i % 5) * 14;
-    let tx = Math.cos(angle) * radius;
-    let tz = -34 + Math.sin(angle) * (radius * 0.72);
-    while (!isClearOfTrack(tx, tz) && radius < 260) {
-      radius += 10;
-      tx = Math.cos(angle) * radius;
-      tz = -34 + Math.sin(angle) * (radius * 0.72);
+    let radius = baseRadius + (i % 7) * 55;
+    let tx = bounds.centerX + Math.cos(angle) * radius;
+    let tz = bounds.centerZ + Math.sin(angle) * (radius * 0.8);
+    while (!isClearOfTrack(tx, tz) && radius < baseRadius + 900) {
+      radius += 35;
+      tx = bounds.centerX + Math.cos(angle) * radius;
+      tz = bounds.centerZ + Math.sin(angle) * (radius * 0.8);
     }
-    dummy.position.set(tx, 3.1, tz);
-    dummy.scale.setScalar(0.75 + (i % 4) * 0.22);
+    dummy.position.set(tx, 6.2, tz);
+    dummy.scale.setScalar(0.8 + (i % 4) * 0.25);
     dummy.updateMatrix();
     trees.setMatrixAt(i, dummy.matrix);
   }
@@ -315,10 +392,13 @@ export function buildMonzaCircuit(treeCount: number): BuiltCircuit {
     });
   }
 
+  const safetyCar = createSafetyCar(disposables);
+  group.add(safetyCar);
+
   const setCarTyreColor = (carId: number, tyreColor: number) => {
     const mat = wheelMats[carId - 1];
     if (mat) mat.color.setHex(tyreColor);
   };
 
-  return { group, trackCurve, pitCurve, cars, setCarTyreColor, disposables };
+  return { group, trackCurve, pitCurve, cars, safetyCar, asphaltMat, bounds, setCarTyreColor, disposables };
 }

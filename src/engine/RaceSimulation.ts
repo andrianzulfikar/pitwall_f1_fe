@@ -1,6 +1,6 @@
 import { F1_TEAMS } from '../core/config';
 
-export type TyreCompound = 'S' | 'M' | 'H';
+export type TyreCompound = 'S' | 'M' | 'H' | 'I' | 'W';
 export type PaceMode = 'save' | 'balanced' | 'push';
 export type ErsMode = 'harvest' | 'auto' | 'overtake';
 export type PitState = 'track' | 'pit_in' | 'pit_box' | 'pit_out';
@@ -76,12 +76,16 @@ const COMPOUND_SPEED_FACTOR: Record<TyreCompound, number> = {
   S: 1.035,
   M: 1.0,
   H: 0.975,
+  I: 0.96,
+  W: 0.92,
 };
 
 const COMPOUND_WEAR_RATE: Record<TyreCompound, number> = {
   S: 2.3,
   M: 1.45,
   H: 0.95,
+  I: 1.2,
+  W: 1.0,
 };
 
 const PACE_FACTOR: Record<PaceMode, { speed: number; wear: number; fuel: number; temp: number }> = {
@@ -105,8 +109,12 @@ export class RaceSimulation {
   public speedMultiplier = 1;
   public isRemoteControlled = false;
   public totalLaps = TOTAL_LAPS;
+  public circuitLengthMeters = 5793;
   public trackTempC = 32.0;
   public waterPct = 0;
+  public rainActive = false;
+  public safetyCarActive = false;
+  public safetyCarT = 0.05;
   public radio: RadioMessage = {
     speaker: 'Marino · Race Engineer',
     lap: 1,
@@ -193,6 +201,31 @@ export class RaceSimulation {
     if (d) d.nextTyre = compound;
   }
 
+  public toggleRain(): boolean {
+    this.rainActive = !this.rainActive;
+    const lap = this.getLeaderLap();
+    this.emitRadio(
+      lap,
+      this.rainActive
+        ? 'Rain incoming! Track getting slippery, consider Intermediate or Wet tyres.'
+        : 'Rain stopped, track drying out. Slick crossover approaching.'
+    );
+    return this.rainActive;
+  }
+
+  public toggleSafetyCar(): boolean {
+    this.safetyCarActive = !this.safetyCarActive;
+    const lap = this.getLeaderLap();
+    if (this.safetyCarActive) {
+      const leader = this.getStandings()[0];
+      this.safetyCarT = ((leader?.trackT ?? 0) + 0.035) % 1;
+      this.emitRadio(lap, 'Safety Car deployed! Pace reduced, good window for a cheap pit stop.');
+    } else {
+      this.emitRadio(lap, 'Safety Car in this lap. Get ready for green flag!');
+    }
+    return this.safetyCarActive;
+  }
+
   public toggleBoxRequest(driverId: number): boolean {
     const d = this.drivers.find((x) => x.id === driverId);
     if (!d || d.pitState !== 'track') return false;
@@ -224,6 +257,18 @@ export class RaceSimulation {
     const dt = simDt / subSteps;
 
     for (let s = 0; s < subSteps; s++) {
+      // Update kondisi air di trek secara bertahap
+      if (this.rainActive) {
+        this.waterPct = Math.min(85, this.waterPct + 1.8 * dt);
+        this.trackTempC = Math.max(21.0, this.trackTempC - 0.12 * dt);
+      } else {
+        this.waterPct = Math.max(0, this.waterPct - 1.4 * dt);
+        this.trackTempC = Math.min(32.0, this.trackTempC + 0.08 * dt);
+      }
+      if (this.safetyCarActive) {
+        this.safetyCarT = (this.safetyCarT + BASE_LAP_PROGRESS_PER_SEC * 0.58 * dt) % 1;
+      }
+
       for (const d of this.drivers) {
         this.updateDriver(d, dt);
       }
@@ -247,6 +292,10 @@ export class RaceSimulation {
     const paceCfg = PACE_FACTOR[d.pace];
     const compoundFactor = COMPOUND_SPEED_FACTOR[d.tyreCompound];
     const wearPenalty = d.tyreLife < 20 ? 0.91 : 1.0 - (100 - d.tyreLife) * 0.0005;
+    const isWetTyre = d.tyreCompound === 'I' || d.tyreCompound === 'W';
+    const weatherPenalty =
+      this.waterPct > 28 && !isWetTyre ? 0.84 : this.waterPct < 10 && isWetTyre ? 0.91 : 1.0;
+    const scFactor = this.safetyCarActive ? 0.58 : 1.0;
 
     let ersBoost = 1.0;
     if (d.ersMode === 'overtake' && d.ersBattery > 5) {
@@ -260,8 +309,9 @@ export class RaceSimulation {
     }
 
     const aiVariation = d.isPlayer ? 1.0 : 0.985 + ((d.id % 7) * 0.004);
-    const progressDelta =
-      BASE_LAP_PROGRESS_PER_SEC * paceCfg.speed * compoundFactor * wearPenalty * ersBoost * aiVariation * dt;
+    const speedKmh = 298 * paceCfg.speed * compoundFactor * wearPenalty * weatherPenalty * scFactor * ersBoost * aiVariation;
+    const speedMs = speedKmh / 3.6;
+    const progressDelta = (speedMs / this.circuitLengthMeters) * dt;
 
     const prevT = d.trackT;
     d.trackT = (d.trackT + progressDelta) % 1;
@@ -271,7 +321,7 @@ export class RaceSimulation {
       d.lap = Math.min(this.totalLaps + 1, d.lap + 1);
     }
 
-    d.speedKmh = Math.round(298 * paceCfg.speed * compoundFactor * ersBoost * wearPenalty);
+    d.speedKmh = Math.round(298 * paceCfg.speed * compoundFactor * ersBoost * wearPenalty * weatherPenalty * scFactor);
     d.tyreLife = Math.max(5, d.tyreLife - COMPOUND_WEAR_RATE[d.tyreCompound] * paceCfg.wear * 0.14 * dt);
     d.tyreTemp = Math.max(68, Math.min(115, d.tyreTemp + paceCfg.temp * 0.35 * dt));
     d.fuelKg = Math.max(0.5, d.fuelKg - 0.11 * paceCfg.fuel * dt);

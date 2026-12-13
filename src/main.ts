@@ -2,6 +2,7 @@ import './style.css';
 import { CameraPreset, F1_TEAMS, kAppVersionLabel, QualityPreset } from './core/config';
 import { GamepadController } from './core/GamepadController';
 import { installGlobalErrorHandlers, logger } from './core/logger';
+import { CircuitId } from './engine/circuits';
 import { ErsMode, PaceMode, RaceSimulation, TyreCompound } from './engine/RaceSimulation';
 import { SceneManager } from './engine/SceneManager';
 import { RaceHud } from './features/hud/RaceHud';
@@ -11,7 +12,7 @@ const SAVE_STORAGE_KEY = 'pitwall_f1_save_v1';
 const CAMERA_ORDER: CameraPreset[] = ['line', 'wide', 'follow', 'pit', 'paddock', 'circuit'];
 const PACE_ORDER: PaceMode[] = ['save', 'balanced', 'push'];
 const ERS_ORDER: ErsMode[] = ['harvest', 'auto', 'overtake'];
-const TYRE_ORDER: TyreCompound[] = ['S', 'M', 'H'];
+const TYRE_ORDER: TyreCompound[] = ['S', 'M', 'H', 'I', 'W'];
 
 installGlobalErrorHandlers();
 
@@ -25,6 +26,9 @@ const gamepadBadge = document.getElementById('gamepadBadge')!;
 const zoomLabel = document.getElementById('zoomLabel')!;
 const versionBadge = document.getElementById('versionBadge')!;
 const qualitySelect = document.getElementById('qualitySelect') as HTMLSelectElement;
+const circuitSelect = document.getElementById('circuitSelect') as HTMLSelectElement;
+const rainBtn = document.getElementById('rainBtn')!;
+const scBtn = document.getElementById('scBtn')!;
 const touchDriverCode = document.getElementById('touchDriverCode')!;
 const leftPanel = document.querySelector('.left-panel')!;
 const rightPanel = document.querySelector('.right-panel')!;
@@ -221,6 +225,24 @@ document.getElementById('loadBtn')!.addEventListener('click', () => {
 
 qualitySelect.addEventListener('change', () => {
   sceneManager.setQuality(qualitySelect.value as QualityPreset);
+});
+
+circuitSelect.addEventListener('change', () => {
+  const id = circuitSelect.value as CircuitId;
+  sceneManager.loadCircuit(id);
+  hud.render();
+});
+
+rainBtn.addEventListener('click', () => {
+  const on = sim.toggleRain();
+  rainBtn.classList.toggle('rain-on', on);
+  hud.render();
+});
+
+scBtn.addEventListener('click', () => {
+  const on = sim.toggleSafetyCar();
+  scBtn.classList.toggle('warn-on', on);
+  hud.render();
 });
 
 // Mobile Touch Controls & Drawers

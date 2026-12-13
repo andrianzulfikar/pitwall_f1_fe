@@ -16,7 +16,12 @@
       <div class="brand">
         <span class="brand-dot"></span>
         <span class="brand-name">PITWALL</span>
-        <span class="circuit-label">Monza 1:2</span>
+        <select id="circuitSelect" aria-label="Pilih Sirkuit">
+          <option value="monza" selected>Monza</option>
+          <option value="monaco">Monaco</option>
+          <option value="silverstone">Silverstone</option>
+          <option value="spa">Spa</option>
+        </select>
         <span class="lap-pill" id="lapBadge">LAP 1 / 53</span>
       </div>
 
@@ -47,13 +52,15 @@
           <option value="balanced" selected>Balanced</option>
           <option value="high">High</option>
         </select>
+        <button class="icon-btn" id="rainBtn" title="Toggle Hujan">Rain</button>
+        <button class="icon-btn" id="scBtn" title="Toggle Safety Car">SC</button>
         <button class="icon-btn" id="onlineBtn" title="Gabung balapan live online">Online</button>
         <button class="icon-btn" id="spectateBtn" title="Tonton balapan live">Spectate</button>
         <span class="stat-pill" id="netBadge">Offline</span>
         <span class="stat-pill" id="gamepadBadge" title="Status Controller PS4 Bluetooth/USB">PS4: Off</span>
         <span class="stat-pill" id="fpsBadge">-- FPS</span>
         <span class="stat-pill" id="drawCallBadge">-- DC</span>
-        <span class="version-pill" id="versionBadge">v0.0.5</span>
+        <span class="version-pill" id="versionBadge">v0.0.6</span>
       </div>
     </header>
 

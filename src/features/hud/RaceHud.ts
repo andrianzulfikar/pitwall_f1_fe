@@ -11,6 +11,8 @@ const TYRE_BADGE_CLASS: Record<TyreCompound, string> = {
   S: 'tyre-s',
   M: 'tyre-m',
   H: 'tyre-h',
+  I: 'tyre-i',
+  W: 'tyre-w',
 };
 
 /**
@@ -87,7 +89,9 @@ export class RaceHud {
     const standings = this.sim.getStandings();
     const leader = standings[0];
     this.lapBadge.textContent = `LAP ${this.sim.getLeaderLap()} / ${this.sim.totalLaps}`;
-    this.weatherTrack.textContent = `Track ${this.sim.trackTempC.toFixed(1)}°C · Water ${this.sim.waterPct}%`;
+    const weatherLabel = this.sim.rainActive ? 'Rain' : this.sim.waterPct > 15 ? 'Damp' : 'Clear';
+    const scLabel = this.sim.safetyCarActive ? ' · SC' : '';
+    this.weatherTrack.innerHTML = `<strong>${weatherLabel}${scLabel}</strong> · ${this.sim.trackTempC.toFixed(1)}°C · Water ${Math.round(this.sim.waterPct)}%`;
 
     this.timingBody.innerHTML = standings
       .map((d, idx) => {
@@ -159,7 +163,7 @@ export class RaceHud {
       </div>
 
       <div class="btn-row">
-        ${(['S', 'M', 'H'] as TyreCompound[])
+        ${(['S', 'M', 'H', 'I', 'W'] as TyreCompound[])
           .map(
             (t) =>
               `<button class="hud-btn ${d.nextTyre === t ? 'active-amber' : ''}" data-action="tyre" data-driver-id="${d.id}" data-val="${t}">${t}</button>`
