@@ -155,12 +155,12 @@ export function buildMonzaCircuit(treeCount: number): BuiltCircuit {
   const trackCurve = new THREE.CatmullRomCurve3(mainPts, true, 'catmullrom', 0.45);
 
   const kerbGeo = createRibbonGeometry(trackCurve, 220, monzaData.trackWidth + 2.4, 0.01);
-  const kerbMat = new THREE.MeshLambertMaterial({ color: 0xd93829, flatShading: true });
+  const kerbMat = new THREE.MeshLambertMaterial({ color: 0xd93829, flatShading: true, side: THREE.DoubleSide });
   group.add(new THREE.Mesh(kerbGeo, kerbMat));
   disposables.push(kerbGeo, kerbMat);
 
   const asphaltGeo = createRibbonGeometry(trackCurve, 220, monzaData.trackWidth, 0.025);
-  const asphaltMat = new THREE.MeshLambertMaterial({ color: 0x2b3240, flatShading: true });
+  const asphaltMat = new THREE.MeshLambertMaterial({ color: 0x2b3240, flatShading: true, side: THREE.DoubleSide });
   group.add(new THREE.Mesh(asphaltGeo, asphaltMat));
   disposables.push(asphaltGeo, asphaltMat);
 
@@ -169,6 +169,7 @@ export function buildMonzaCircuit(treeCount: number): BuiltCircuit {
     color: 0x38bdf8,
     transparent: true,
     opacity: 0.32,
+    side: THREE.DoubleSide,
   });
   group.add(new THREE.Mesh(racingLineGeo, racingLineMat));
   disposables.push(racingLineGeo, racingLineMat);
