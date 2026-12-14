@@ -10,6 +10,13 @@ export interface CircuitCameraPreset {
   target: number[];
 }
 
+export interface CircuitBounds {
+  centerX: number;
+  centerZ: number;
+  span: number;
+  maxX: number;
+}
+
 export interface CircuitConfig {
   id: string;
   name: string;
