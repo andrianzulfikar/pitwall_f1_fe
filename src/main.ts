@@ -194,6 +194,7 @@ function applyLocalPlayerName(name: string): void {
   drv.code = toDriverCode(clean);
 }
 
+const speedCircleVal = document.getElementById('speedCircleVal');
 const gearCircleVal = document.getElementById('gearCircleVal');
 const integrityCircle = document.getElementById('integrityCircle');
 const integrityCircleVal = document.getElementById('integrityCircleVal');
@@ -214,6 +215,7 @@ function updateDamageHud(): void {
     0,
     Math.min(100, Math.round((1 - d.bodyDamage * 0.7 - (d.detachedWheel !== 'none' ? 0.35 : 0)) * 100))
   );
+  if (speedCircleVal) speedCircleVal.textContent = String(Math.round(d.speedKmh));
   if (integrityCircleVal) integrityCircleVal.textContent = `${healthPct}%`;
   if (integrityCircle) {
     const ringColor = healthPct > 65 ? '#10b981' : healthPct > 40 ? '#f59e0b' : '#ef4444';

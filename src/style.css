@@ -685,10 +685,10 @@ body.force-touch .touch-controls {
   }
 }
 
-/* Circular Right-Side Gauges (Gear + Integrity, Zero Text) */
+/* Circular Right-Side Gauges (Speed + Gear + Integrity, Zero Text) */
 .right-gauges-hud {
   position: fixed;
-  top: 64px;
+  top: 140px;
   right: 14px;
   display: flex;
   flex-direction: column;
@@ -708,6 +708,12 @@ body.force-touch .touch-controls {
   color: #f8fafc;
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
   position: relative;
+}
+.speed-circle {
+  background: rgba(15, 23, 42, 0.92);
+  border: 3px solid #f59e0b;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
 }
 .gear-circle {
   background: rgba(15, 23, 42, 0.92);
@@ -768,7 +774,7 @@ body.force-touch .touch-controls {
 }
 @media (pointer: coarse), (max-width: 900px) {
   .right-gauges-hud {
-    top: 56px;
+    top: 112px;
     right: 8px;
     gap: 8px;
   }
@@ -776,6 +782,7 @@ body.force-touch .touch-controls {
     width: 50px;
     height: 50px;
   }
+  .speed-circle { font-size: 12.5px; }
   .gear-circle { font-size: 20px; }
   .integrity-circle { font-size: 11px; }
 }
