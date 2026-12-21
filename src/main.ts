@@ -373,6 +373,10 @@ const onlineLobby = new OnlineLobby(onlineLobbyOverlay, inviteToast, mp, {
   onCreateOrJoin: ({ mode, roomId, circuitId, createNew }) =>
     joinLiveRace(mode, { roomId, circuitId, createNew }),
   onHttpRoomEnter: (roomCode) => {
+    const sid = mp.getLobbySessionId();
+    let hash = 0;
+    for (let i = 0; i < sid.length; i++) hash += sid.charCodeAt(i);
+    sim.assignOnlineGridSlot(hud.selectedDriverId, hash % 8);
     onlineBtn.textContent = 'Lobby';
     netBadge.textContent = `Room ${roomCode} (1 Online)`;
     netBadge.classList.add('gamepad-on');

@@ -140,6 +140,26 @@ export class RaceSimulation {
     this.trackCurvatures = curvatures;
   }
 
+  public assignOnlineGridSlot(driverId: number, slotOffset: number): void {
+    const d = this.drivers.find((x) => x.id === driverId);
+    if (!d) return;
+    const gridIndex = 18 - (Math.abs(slotOffset) % 8);
+    const gridSpacingT = 10 / this.circuitLengthMeters;
+    const startT = (0.996 - gridIndex * gridSpacingT + 1) % 1;
+    d.trackT = startT;
+    d.targetTrackT = startT;
+    d.totalProgress = startT - 1;
+    d.laneOffset = (gridIndex % 2 === 0 ? -1 : 1) * 3.4;
+    d.speedKmh = 0;
+    d.lateralVelocity = 0;
+    d.spinAngle = 0;
+    d.spinVelocity = 0;
+    d.bodyDamage = 0;
+    d.detachedWheel = 'none';
+    d.damagePullDir = 0;
+    this.crashCooldown.delete(d.id);
+  }
+
   public shiftGear(delta: 1 | -1): number {
     this.manualGear = Math.max(1, Math.min(8, this.manualGear + delta));
     return this.manualGear;
@@ -497,18 +517,23 @@ export class RaceSimulation {
       const speedNorm = Math.min(1.4, speedKmh / 110);
       const steerAuthority = Math.max(0.42, 1.0 - Math.max(0, speedKmh - 140) / 380);
       const targetSteerVel = this.manualSteer * 8.2 * steerAuthority;
-      this.manualSteerVel += (targetSteerVel - this.manualSteerVel) * Math.min(1, dt * 6.5);
+      this.manualSteerVel += (targetSteerVel - this.manualSteerVel) * Math.min(1, dt * 7.5);
+      if (this.manualSteer === 0 && Math.abs(this.manualSteerVel) < 0.02) {
+        this.manualSteerVel = 0;
+      }
       d.laneOffset += this.manualSteerVel * dt;
 
       if (this.trackCurvatures.length > 0 && speedKmh > 60) {
         const cIdx = Math.floor((((d.trackT % 1) + 1) % 1) * this.trackCurvatures.length) % this.trackCurvatures.length;
-        const curvature = this.trackCurvatures[cIdx];
-        // Gaya sentrifugal menarik mobil melebar keluar tikungan bila tidak mengerem & counter-steer
-        const centrifugalPush = curvature * speedNorm * speedNorm * 11.5 * dt;
-        d.laneOffset += centrifugalPush;
-        // Sedikit selip yaw saat masuk tikungan terlalu kencang atau rem sambil belok
-        if (Math.abs(curvature) > 0.08 && speedKmh > 175) {
-          d.spinVelocity += curvature * (speedKmh / 240) * 1.6 * dt;
+        const rawCurvature = this.trackCurvatures[cIdx];
+        // Deadzone agar di trek lurus tidak ada tarikan ke kanan/kiri
+        const curvature = Math.abs(rawCurvature) < 0.065 ? 0 : rawCurvature;
+        if (curvature !== 0) {
+          const centrifugalPush = Math.max(-9, Math.min(9, curvature * speedNorm * speedNorm * 6.5)) * dt;
+          d.laneOffset += centrifugalPush;
+          if (Math.abs(curvature) > 0.1 && speedKmh > 180) {
+            d.spinVelocity += curvature * (speedKmh / 260) * 1.1 * dt;
+          }
         }
       }
       if (this.manualBrake > 0.4 && Math.abs(this.manualSteer) > 0.2 && speedKmh > 120) {
