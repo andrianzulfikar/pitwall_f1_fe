@@ -129,6 +129,15 @@ export class RaceSimulation {
   public startLights = 0;
   public lightsOutTimer = 0;
   private countdownTimer = 0;
+  private countdownDurationSec = 3.1;
+
+  public startIntroCountdown(durationSec = 10): void {
+    this.reset();
+    this.countdownDurationSec = Math.max(3.1, durationSec);
+    this.countdownTimer = 0;
+    this.startLights = 0;
+    this.racePhase = 'countdown';
+  }
   public manualDriveEnabled = true;
   public manualDriverId: number | null = 1;
   public gearboxMode: 'auto' | 'manual' = 'auto';
@@ -330,9 +339,13 @@ export class RaceSimulation {
 
     if (this.racePhase === 'countdown') {
       this.countdownTimer += Math.min(rawDt, 0.05);
-      const nextLight = Math.min(5, Math.floor(this.countdownTimer / 0.55) + 1);
-      if (this.countdownTimer < 3.1) {
-        this.startLights = nextLight;
+      const remaining = this.countdownDurationSec - this.countdownTimer;
+      if (remaining > 0) {
+        if (this.countdownDurationSec > 5.5) {
+          this.startLights = remaining <= 5 ? Math.min(5, Math.floor(5 - remaining) + 1) : 0;
+        } else {
+          this.startLights = Math.min(5, Math.floor(this.countdownTimer / 0.55) + 1);
+        }
       } else {
         this.startLights = 0;
         this.racePhase = 'racing';

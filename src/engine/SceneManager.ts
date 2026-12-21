@@ -30,6 +30,18 @@ export class SceneManager {
   private focusDriverId = 1;
   private isTransitioning = false;
   private shakeTimer = 0;
+  private introActive = false;
+  private introElapsed = 0;
+  private introDuration = 10;
+  private onIntroComplete?: () => void;
+
+  public startCinematicIntro(durationSec = 10, onComplete?: () => void): void {
+    this.introActive = true;
+    this.introElapsed = 0;
+    this.introDuration = Math.max(1, durationSec);
+    this.onIntroComplete = onComplete;
+    this.isTransitioning = false;
+  }
 
   // Pooled spark particles untuk efek tabrakan (zero-allocation)
   private readonly sparkCount = 32;
@@ -543,6 +555,49 @@ export class SceneManager {
   }
 
   private updateCamera(dt: number): void {
+    if (this.introActive) {
+      this.introElapsed += dt;
+      const p = Math.min(1, this.introElapsed / this.introDuration);
+      const ease = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+
+      const car = this.circuit.cars.find((c) => c.id === this.focusDriverId) ?? this.circuit.cars[0];
+      const driver = this.simulation.drivers.find((d) => d.id === car.id);
+      const t = driver?.trackT ?? 0;
+      this.circuit.trackCurve.getTangentAt(t, this._tangent).normalize();
+
+      const onboardX = car.mesh.position.x - this._tangent.x * 0.85;
+      const onboardY = car.mesh.position.y + 1.48;
+      const onboardZ = car.mesh.position.z - this._tangent.z * 0.85;
+
+      const birdX = car.mesh.position.x + Math.sin(p * Math.PI) * 38;
+      const birdY = car.mesh.position.y + 145;
+      const birdZ = car.mesh.position.z + Math.cos(p * Math.PI) * 38;
+
+      this.camera.position.set(
+        birdX + (onboardX - birdX) * ease,
+        birdY + (onboardY - birdY) * ease,
+        birdZ + (onboardZ - birdZ) * ease
+      );
+      const targetFov = 48 + (65 - 48) * ease;
+      if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+        this.camera.fov = targetFov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.controls.target.set(
+        car.mesh.position.x + this._tangent.x * (18 * ease),
+        car.mesh.position.y + 0.35 * ease,
+        car.mesh.position.z + this._tangent.z * (18 * ease)
+      );
+      this.controls.update();
+
+      if (p >= 1) {
+        this.introActive = false;
+        this.setCameraPreset('onboard');
+        this.onIntroComplete?.();
+      }
+      return;
+    }
+
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     }

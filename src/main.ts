@@ -367,7 +367,10 @@ const onlineLobby = new OnlineLobby(onlineLobbyOverlay, inviteToast, mp, {
     const sid = mp.getLobbySessionId();
     let hash = 0;
     for (let i = 0; i < sid.length; i++) hash += sid.charCodeAt(i);
+    sim.startIntroCountdown(10);
+    applyLocalPlayerName(localStorage.getItem('pitwall_player_name') || '');
     sim.assignOnlineGridSlot(hud.selectedDriverId, hash % 8);
+    sceneManager.startCinematicIntro(10, () => setCameraByPreset('onboard'));
     onlineBtn.textContent = 'Lobby';
     netBadge.textContent = `Room ${roomCode} (1 Online)`;
     netBadge.classList.add('gamepad-on');
@@ -451,6 +454,9 @@ function applyMenuCircuit(): void {
 singlePlayerBtn?.addEventListener('click', () => {
   audio.unlock();
   applyMenuCircuit();
+  sim.startIntroCountdown(10);
+  applyLocalPlayerName(localStorage.getItem('pitwall_player_name') || '');
+  sceneManager.startCinematicIntro(10, () => setCameraByPreset('onboard'));
   startMenuOverlay?.classList.add('hidden');
   sim.speedMultiplier = 1;
   hud.syncSpeedButtons();
