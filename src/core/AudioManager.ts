@@ -205,26 +205,30 @@ export class AudioManager {
     this.engineMasterGain = master;
   }
 
-  public updateEngine(speedKmh: number, isRacing: boolean): void {
+  public updateEngine(speedKmh: number, isRacing: boolean, forcedGear?: number): number {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running' || !isRacing || speedKmh <= 2) {
       if (this.ctx && this.engineMasterGain) {
         this.engineMasterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
       }
       this.lastGear = 0;
       this.lastSpeedKmh = speedKmh;
-      return;
+      return forcedGear ? Math.max(1, Math.min(8, forcedGear)) : 1;
     }
 
     this.initEngineSynth();
     if (!this.oscMain || !this.oscSub || !this.oscHarm || !this.oscTurbo || !this.engineMasterGain || !this.engineLowpass || !this.enginePeak || !this.turboGain) {
-      return;
+      return forcedGear ? Math.max(1, Math.min(8, forcedGear)) : 1;
     }
 
     let gear = 8;
-    for (let g = 1; g <= 8; g++) {
-      if (speedKmh < GEAR_SPEED_BOUNDS[g]) {
-        gear = g;
-        break;
+    if (forcedGear !== undefined && forcedGear >= 1 && forcedGear <= 8) {
+      gear = Math.round(forcedGear);
+    } else {
+      for (let g = 1; g <= 8; g++) {
+        if (speedKmh < GEAR_SPEED_BOUNDS[g]) {
+          gear = g;
+          break;
+        }
       }
     }
 
@@ -265,6 +269,7 @@ export class AudioManager {
     const isCut = now < this.shiftCutUntil;
     const targetGain = isCut ? 0.04 : 0.09 + load * 0.075;
     this.engineMasterGain.gain.setTargetAtTime(targetGain, now, isCut ? 0.008 : 0.04);
+    return gear;
   }
 
   public updateRain(isRaining: boolean): void {

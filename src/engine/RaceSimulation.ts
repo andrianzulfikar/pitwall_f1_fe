@@ -36,6 +36,11 @@ export interface DriverState {
   lateralVelocity: number;
   spinAngle: number;
   spinVelocity: number;
+  bodyDamage: number;
+  detachedWheel: 'none' | 'fl' | 'fr' | 'rl' | 'rr';
+  damagePullDir: number;
+  isRemotePeer?: boolean;
+  targetLaneOffset?: number;
 }
 
 export interface RadioMessage {
@@ -126,6 +131,19 @@ export class RaceSimulation {
   private countdownTimer = 0;
   public manualDriveEnabled = true;
   public manualDriverId: number | null = 1;
+  public gearboxMode: 'auto' | 'manual' = 'auto';
+  public manualGear = 1;
+  private trackCurvatures: number[] = [];
+  private manualSteerVel = 0;
+
+  public setTrackCurvature(curvatures: number[]): void {
+    this.trackCurvatures = curvatures;
+  }
+
+  public shiftGear(delta: 1 | -1): number {
+    this.manualGear = Math.max(1, Math.min(8, this.manualGear + delta));
+    return this.manualGear;
+  }
   public manualSteer = 0;
   public manualThrottle = 0;
   public manualBrake = 0;
@@ -203,6 +221,9 @@ export class RaceSimulation {
         lateralVelocity: 0,
         spinAngle: 0,
         spinVelocity: 0,
+        bodyDamage: 0,
+        detachedWheel: 'none',
+        damagePullDir: 0,
       });
     }
   }
@@ -378,6 +399,28 @@ export class RaceSimulation {
           a.spinVelocity += pushDir * spinImpulse;
           b.spinVelocity -= pushDir * spinImpulse;
 
+          // Kerusakan bodi (lecet) & potensi ban lepas saat benturan roda/samping keras
+          const severity = Math.min(0.45, 0.12 + relSpeed / 220);
+          a.bodyDamage = Math.min(1, a.bodyDamage + severity);
+          b.bodyDamage = Math.min(1, b.bodyDamage + severity);
+
+          if (lateral >= 1.2) {
+            if (a.detachedWheel === 'none' && (relSpeed > 40 || a.bodyDamage > 0.55)) {
+              a.detachedWheel = pushDir > 0 ? 'fl' : 'fr';
+              a.damagePullDir = pushDir > 0 ? -1 : 1;
+              if (a.isPlayer) {
+                this.emitRadio(a.lap, `WHEEL DETACHED! ${a.code} lost front tyre, box for repairs!`);
+              }
+            }
+            if (b.detachedWheel === 'none' && (relSpeed > 40 || b.bodyDamage > 0.55)) {
+              b.detachedWheel = pushDir > 0 ? 'fr' : 'fl';
+              b.damagePullDir = pushDir > 0 ? 1 : -1;
+              if (b.isPlayer) {
+                this.emitRadio(b.lap, `WHEEL DETACHED! ${b.code} lost front tyre, box for repairs!`);
+              }
+            }
+          }
+
           this.onCollision?.(a.id);
           this.onCollision?.(b.id);
           if (a.isPlayer || b.isPlayer) {
@@ -392,6 +435,18 @@ export class RaceSimulation {
 
   private updateDriver(d: DriverState, dt: number): void {
     if (d.lap > this.totalLaps) return;
+
+    // Pemain lain dalam room online (serverless /lobby/sync) — interpolasi halus
+    if (d.isRemotePeer) {
+      let deltaT = d.targetTrackT - d.trackT;
+      if (deltaT > 0.5) deltaT -= 1;
+      if (deltaT < -0.5) deltaT += 1;
+      d.trackT = (d.trackT + deltaT * Math.min(1, dt * 6.5) + 1) % 1;
+      if (d.targetLaneOffset !== undefined) {
+        d.laneOffset += (d.targetLaneOffset - d.laneOffset) * Math.min(1, dt * 6.5);
+      }
+      return;
+    }
 
     // AI strategi sederhana untuk 18 mobil non-pemain
     if (!d.isPlayer && d.pitState === 'track' && !d.boxRequested && d.tyreLife < 26 && d.lap < this.totalLaps - 3) {
@@ -423,21 +478,49 @@ export class RaceSimulation {
       d.ersBattery = Math.min(100, Math.max(15, d.ersBattery + (Math.sin(d.trackT * 12) * 0.6) * dt));
     }
 
+    const damageFactor = (1 - d.bodyDamage * 0.25) * (d.detachedWheel !== 'none' ? 0.52 : 1.0);
     const aiVariation = d.isPlayer ? 1.0 : 0.985 + ((d.id % 7) * 0.004);
-    const targetAiSpeed = 298 * paceCfg.speed * compoundFactor * wearPenalty * weatherPenalty * scFactor * ersBoost * aiVariation;
+    const targetAiSpeed = 298 * paceCfg.speed * compoundFactor * wearPenalty * weatherPenalty * scFactor * ersBoost * damageFactor * aiVariation;
     let speedKmh = d.speedKmh;
 
     if (this.manualDriveEnabled && this.manualDriverId === d.id) {
-      if (this.manualSteer !== 0) {
-        d.laneOffset = Math.max(
-          -this.trackHalfWidth,
-          Math.min(this.trackHalfWidth, d.laneOffset + this.manualSteer * 7.5 * dt)
-        );
+      // Efek kerusakan: mobil menarik ke sisi roda yang lepas/lecet + getaran setir
+      if ((d.detachedWheel !== 'none' || d.bodyDamage > 0.25) && speedKmh > 15) {
+        const pullStrength = d.detachedWheel !== 'none' ? 3.2 : 0.9;
+        d.laneOffset += d.damagePullDir * pullStrength * (speedKmh / 140) * dt;
+        if (d.detachedWheel !== 'none') {
+          d.spinVelocity += Math.sin(performance.now() * 0.022) * 0.9 * dt;
+        }
       }
+      // Tanpa driving assist: inersia setir, understeer di kecepatan tinggi,
+      // gaya sentrifugal tikungan mendorong mobil keluar, & oversteer saat rem sambil belok
+      const speedNorm = Math.min(1.4, speedKmh / 110);
+      const steerAuthority = Math.max(0.42, 1.0 - Math.max(0, speedKmh - 140) / 380);
+      const targetSteerVel = this.manualSteer * 8.2 * steerAuthority;
+      this.manualSteerVel += (targetSteerVel - this.manualSteerVel) * Math.min(1, dt * 6.5);
+      d.laneOffset += this.manualSteerVel * dt;
+
+      if (this.trackCurvatures.length > 0 && speedKmh > 60) {
+        const cIdx = Math.floor((((d.trackT % 1) + 1) % 1) * this.trackCurvatures.length) % this.trackCurvatures.length;
+        const curvature = this.trackCurvatures[cIdx];
+        // Gaya sentrifugal menarik mobil melebar keluar tikungan bila tidak mengerem & counter-steer
+        const centrifugalPush = curvature * speedNorm * speedNorm * 11.5 * dt;
+        d.laneOffset += centrifugalPush;
+        // Sedikit selip yaw saat masuk tikungan terlalu kencang atau rem sambil belok
+        if (Math.abs(curvature) > 0.08 && speedKmh > 175) {
+          d.spinVelocity += curvature * (speedKmh / 240) * 1.6 * dt;
+        }
+      }
+      if (this.manualBrake > 0.4 && Math.abs(this.manualSteer) > 0.2 && speedKmh > 120) {
+        d.spinVelocity += -this.manualSteer * 2.4 * this.manualBrake * dt;
+      }
+
       if (this.manualBrake > 0) {
-        speedKmh = Math.max(0, speedKmh - 260 * this.manualBrake * dt);
+        speedKmh = Math.max(0, speedKmh - 245 * this.manualBrake * dt);
       } else if (this.manualThrottle > 0) {
-        const maxManualSpeed = 340 * weatherPenalty * scFactor;
+        const gearCaps = [0, 78, 124, 168, 208, 246, 280, 310, 345];
+        const baseMax = this.gearboxMode === 'manual' ? gearCaps[this.manualGear] : 340;
+        const maxManualSpeed = baseMax * weatherPenalty * scFactor * damageFactor;
         speedKmh = Math.min(maxManualSpeed, speedKmh + 145 * this.manualThrottle * dt);
       } else {
         // Default tanpa throttle: perlambatan natural (drag + engine braking)
@@ -546,6 +629,9 @@ export class RaceSimulation {
         d.tyreCompound = d.nextTyre;
         d.tyreLife = 100;
         d.tyreTemp = 82;
+        d.bodyDamage = 0;
+        d.detachedWheel = 'none';
+        d.damagePullDir = 0;
         d.pitState = 'pit_out';
         this.onTyreChange?.(d.id, d.tyreCompound);
         if (d.isPlayer) {

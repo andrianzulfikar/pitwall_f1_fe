@@ -12,6 +12,7 @@ export interface GamepadCallbacks {
   onCameraPan: (dx: number, dz: number) => void;
   onCameraZoom: (delta: number) => void;
   onManualDrive?: (steer: number, throttle: number, brake: number) => void;
+  onGearShift?: (delta: 1 | -1) => boolean;
 }
 
 const DEADZONE = 0.18;
@@ -67,9 +68,13 @@ export class GamepadController {
     const gp = navigator.getGamepads?.()[this.activeIndex];
     if (!gp) return;
 
-    // Tombol aksi (edge-triggered agar tidak spam)
-    if (this.isJustPressed(gp, 4)) this.cb.onSwitchDriver(-1); // L1
-    if (this.isJustPressed(gp, 5)) this.cb.onSwitchDriver(1); // R1
+    // Tombol aksi (edge-triggered agar tidak spam). Di mode Gear Manual, L1/R1 pindah gigi.
+    if (this.isJustPressed(gp, 4)) {
+      if (!this.cb.onGearShift?.(-1)) this.cb.onSwitchDriver(-1);
+    }
+    if (this.isJustPressed(gp, 5)) {
+      if (!this.cb.onGearShift?.(1)) this.cb.onSwitchDriver(1);
+    }
 
     if (this.isJustPressed(gp, 12)) this.cb.onStepPace(1); // D-Pad Up
     if (this.isJustPressed(gp, 13)) this.cb.onStepPace(-1); // D-Pad Down

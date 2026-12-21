@@ -56,6 +56,8 @@
         </select>
         <button class="icon-btn manual-on" id="soundBtn" title="Toggle Audio SFX">Sound: On</button>
         <button class="icon-btn manual-on" id="manualBtn" title="Mode setir & gas manual vs Auto AI">Manual: On</button>
+        <button class="icon-btn" id="gearModeBtn" title="Toggle Gigi Otomatis / Manual (Q/E atau L1/R1)">Gear: Auto</button>
+        <span class="stat-pill" id="gearBadge" title="Gigi aktif">G1</span>
         <button class="icon-btn" id="restartBtn" title="Mulai ulang balapan dari lampu start">Restart</button>
         <button class="icon-btn" id="rainBtn" title="Toggle Hujan">Rain</button>
         <button class="icon-btn" id="scBtn" title="Toggle Safety Car">SC</button>
@@ -120,6 +122,41 @@
       </div>
     </div>
 
+    <div id="liveTrackWidget" class="live-track-widget">
+      <div class="live-rank-header" id="liveRankHeader">P19 / 20 · PLR</div>
+      <div class="room-rank-list" id="roomRankList"></div>
+      <canvas id="trackMinimapCanvas" width="176" height="112"></canvas>
+    </div>
+
+    <div id="startMenuOverlay" class="start-menu-overlay">
+      <div class="start-menu-card">
+        <div class="start-menu-kicker">GRAND PRIX 3D</div>
+        <h1 class="start-menu-title">PITWALL F1</h1>
+        <p class="start-menu-sub">Pilih sirkuit dan mode balapan untuk mulai.</p>
+        <div class="start-menu-circuit">
+          <label for="menuCircuitSelect">Sirkuit</label>
+          <select id="menuCircuitSelect">
+            <option value="monza">Monza (Italia)</option>
+            <option value="monaco">Monaco</option>
+            <option value="silverstone">Silverstone (UK)</option>
+            <option value="spa">Spa-Francorchamps</option>
+            <option value="suzuka">Suzuka (Jepang)</option>
+          </select>
+        </div>
+        <div class="mode-grid">
+          <button id="singlePlayerBtn" class="mode-btn">
+            <strong>Single Player</strong>
+            <span>Balapan offline lawan 19 AI · Keyboard, PS4 &amp; Touch</span>
+          </button>
+          <button id="multiplayerBtn" class="mode-btn primary">
+            <strong>Multiplayer</strong>
+            <span>Online Paddock Lobby &amp; Invite teman</span>
+            <span id="multiplayerLiveStats" class="mode-badge">Memuat room aktif...</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div id="onlineLobbyOverlay" class="lobby-overlay hidden"></div>
     <div id="inviteToast" class="invite-toast hidden"></div>
 
@@ -131,6 +168,8 @@
         <button class="touch-btn" id="touchCamBtn">CAM</button>
       </div>
       <div class="touch-cluster right">
+        <button class="touch-btn hidden" id="touchGearDownBtn">G-</button>
+        <button class="touch-btn hidden" id="touchGearUpBtn">G+</button>
         <button class="touch-btn warn" id="touchBrakeBtn">REM</button>
         <button class="touch-btn gas" id="touchGasBtn">GAS</button>
         <button class="touch-btn" id="touchPaceDownBtn">PACE -</button>

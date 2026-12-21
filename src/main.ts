@@ -7,6 +7,7 @@ import { CircuitId } from './engine/circuits';
 import { ErsMode, PaceMode, RaceSimulation, TyreCompound } from './engine/RaceSimulation';
 import { SceneManager } from './engine/SceneManager';
 import { RaceHud } from './features/hud/RaceHud';
+import { TrackMinimap } from './features/hud/TrackMinimap';
 import { OnlineLobby } from './features/lobby/OnlineLobby';
 import { ConnectRoomOptions, MultiplayerService } from './services/MultiplayerService';
 
@@ -167,7 +168,31 @@ const gamepad = new GamepadController({
     driveInput.gpGas = throttle;
     driveInput.gpBrake = brake;
   },
+  onGearShift: (delta) => {
+    if (sim.gearboxMode !== 'manual') return false;
+    sim.shiftGear(delta);
+    return true;
+  },
 });
+
+const trackMinimap = new TrackMinimap(
+  document.getElementById('liveRankHeader')!,
+  document.getElementById('roomRankList')!,
+  document.getElementById('trackMinimapCanvas') as HTMLCanvasElement
+);
+
+function toDriverCode(name: string): string {
+  return name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'PLR';
+}
+
+function applyLocalPlayerName(name: string): void {
+  const clean = name.trim().slice(0, 24);
+  if (!clean) return;
+  const drv = sim.drivers.find((d) => d.id === hud?.selectedDriverId) ?? sim.drivers[0];
+  if (!drv) return;
+  drv.fullName = clean;
+  drv.code = toDriverCode(clean);
+}
 
 sceneManager = new SceneManager(
   canvas,
@@ -177,6 +202,7 @@ sceneManager = new SceneManager(
     fpsBadge.textContent = `${fps} FPS`;
     drawCallBadge.textContent = `${drawCalls} DC`;
     hud.render();
+    trackMinimap.render(sim.drivers, hud.selectedDriverId);
   },
   (dt) => {
     gamepad.poll(dt);
@@ -216,7 +242,14 @@ sceneManager = new SceneManager(
         brakeSfxCooldown = 1.2;
       }
 
-      audio.updateEngine(activeDriver.speedKmh, sim.racePhase === 'racing' && sim.speedMultiplier > 0);
+      const activeGear = audio.updateEngine(
+        activeDriver.speedKmh,
+        sim.racePhase === 'racing' && sim.speedMultiplier > 0,
+        sim.gearboxMode === 'manual' ? sim.manualGear : undefined
+      );
+      if (gearBadge) {
+        gearBadge.textContent = `G${activeGear}`;
+      }
     }
     audio.updateRain(sim.waterPct > 20 && sim.speedMultiplier > 0);
   }
@@ -224,11 +257,15 @@ sceneManager = new SceneManager(
 
 hud = new RaceHud(sim);
 hud.onCommand = (driverId, action, val) => mp.sendCommand(driverId, action, val);
+trackMinimap.setOutline(sceneManager.getTrackOutline2D());
+const savedPlayerName = localStorage.getItem('pitwall_player_name');
+if (savedPlayerName) applyLocalPlayerName(savedPlayerName);
 
 const onlineLobbyOverlay = document.getElementById('onlineLobbyOverlay')!;
 const inviteToast = document.getElementById('inviteToast')!;
 
 function leaveLiveRace(): void {
+  mp.stopHttpRaceSync(sim);
   mp.disconnect();
   sim.isRemoteControlled = false;
   sim.setPlayerTeam(0);
@@ -242,6 +279,8 @@ async function joinLiveRace(mode: 'player' | 'spectator', opts?: ConnectRoomOpti
     const cid = opts.circuitId as CircuitId;
     circuitSelect.value = cid;
     sceneManager.loadCircuit(cid);
+    trackMinimap.setOutline(sceneManager.getTrackOutline2D());
+    applyLocalPlayerName(localStorage.getItem('pitwall_player_name') || '');
   }
 
   netBadge.textContent = 'Connecting...';
@@ -280,7 +319,28 @@ async function joinLiveRace(mode: 'player' | 'spectator', opts?: ConnectRoomOpti
 const onlineLobby = new OnlineLobby(onlineLobbyOverlay, inviteToast, mp, {
   onCreateOrJoin: ({ mode, roomId, circuitId, createNew }) =>
     joinLiveRace(mode, { roomId, circuitId, createNew }),
+  onHttpRoomEnter: (roomCode) => {
+    onlineBtn.textContent = 'Lobby';
+    netBadge.textContent = `Room ${roomCode} (1 Online)`;
+    netBadge.classList.add('gamepad-on');
+    mp.startHttpRaceSync(
+      roomCode,
+      sim,
+      () => hud.selectedDriverId,
+      (count) => {
+        netBadge.textContent = `Room ${roomCode} (${count} Online)`;
+        netBadge.classList.add('gamepad-on');
+      },
+      () => {
+        const me = sim.drivers.find((d) => d.id === hud.selectedDriverId);
+        const col = me ? F1_TEAMS[me.teamIndex]?.color : undefined;
+        return typeof col === 'number' ? `#${col.toString(16).padStart(6, '0')}` : '#10b981';
+      },
+      (driverId, hexColor) => sceneManager.updateCarColor(driverId, hexColor)
+    );
+  },
   onLeaveRace: leaveLiveRace,
+  onNameChange: (name) => applyLocalPlayerName(name),
   getCurrentCircuit: () => (circuitSelect.value as CircuitId) || 'monza',
 });
 
@@ -295,6 +355,68 @@ spectateBtn.addEventListener('click', () => {
   }
 });
 onlineLobby.handleIncomingUrlInvite();
+
+// First-page Start Menu (Single Player / Multiplayer + live active room count)
+const startMenuOverlay = document.getElementById('startMenuOverlay');
+const menuCircuitSelect = document.getElementById('menuCircuitSelect') as HTMLSelectElement | null;
+const singlePlayerBtn = document.getElementById('singlePlayerBtn');
+const multiplayerBtn = document.getElementById('multiplayerBtn');
+const multiplayerLiveStats = document.getElementById('multiplayerLiveStats');
+const hasUrlRoom = new URLSearchParams(window.location.search).has('room');
+
+if (startMenuOverlay) {
+  if (hasUrlRoom) {
+    startMenuOverlay.classList.add('hidden');
+  } else {
+    sim.speedMultiplier = 0;
+    hud.syncSpeedButtons();
+  }
+}
+
+const lobbyApiUrl = import.meta.env.VITE_API_URL || 'https://ca9qxzuyli.execute-api.ap-southeast-3.amazonaws.com';
+async function refreshMultiplayerBadge(): Promise<void> {
+  if (!multiplayerLiveStats) return;
+  try {
+    const res = await fetch(`${lobbyApiUrl}/lobby/state?sessionId=preview`);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = (await res.json()) as { users?: unknown[]; rooms?: unknown[] };
+    const roomCount = data.rooms?.length ?? 0;
+    const userCount = data.users?.length ?? 0;
+    multiplayerLiveStats.textContent = `${roomCount} Room Aktif · ${userCount} Online`;
+  } catch {
+    multiplayerLiveStats.textContent = 'Siap Online';
+  }
+}
+void refreshMultiplayerBadge();
+
+function applyMenuCircuit(): void {
+  if (!menuCircuitSelect) return;
+  const cid = menuCircuitSelect.value as CircuitId;
+  if (cid !== circuitSelect.value) {
+    circuitSelect.value = cid;
+    sceneManager.loadCircuit(cid);
+    trackMinimap.setOutline(sceneManager.getTrackOutline2D());
+    applyLocalPlayerName(localStorage.getItem('pitwall_player_name') || '');
+  }
+}
+
+singlePlayerBtn?.addEventListener('click', () => {
+  audio.unlock();
+  applyMenuCircuit();
+  startMenuOverlay?.classList.add('hidden');
+  sim.speedMultiplier = 1;
+  hud.syncSpeedButtons();
+  hud.render();
+});
+
+multiplayerBtn?.addEventListener('click', () => {
+  audio.unlock();
+  applyMenuCircuit();
+  startMenuOverlay?.classList.add('hidden');
+  sim.speedMultiplier = 1;
+  hud.syncSpeedButtons();
+  void onlineLobby.open();
+});
 
 document.querySelectorAll<HTMLButtonElement>('.cam-btn').forEach((btn) => {
   btn.addEventListener('click', () => setCameraByPreset(btn.dataset.cam as CameraPreset));
@@ -339,6 +461,8 @@ qualitySelect.addEventListener('change', () => {
 circuitSelect.addEventListener('change', () => {
   const id = circuitSelect.value as CircuitId;
   sceneManager.loadCircuit(id);
+  trackMinimap.setOutline(sceneManager.getTrackOutline2D());
+  applyLocalPlayerName(localStorage.getItem('pitwall_player_name') || '');
   hud.render();
 });
 
@@ -375,6 +499,7 @@ manualBtn.addEventListener('click', () => {
 
 const restartRace = () => {
   sim.reset();
+  applyLocalPlayerName(localStorage.getItem('pitwall_player_name') || '');
   hud.render();
 };
 restartBtn.addEventListener('click', restartRace);
@@ -452,13 +577,61 @@ bindHoldButton('touchSteerRightBtn', 'touchRight');
 bindHoldButton('touchGasBtn', 'touchGas');
 bindHoldButton('touchBrakeBtn', 'touchBrake');
 
+const gearModeBtn = document.getElementById('gearModeBtn');
+const gearBadge = document.getElementById('gearBadge');
+const touchGearDownBtn = document.getElementById('touchGearDownBtn');
+const touchGearUpBtn = document.getElementById('touchGearUpBtn');
+
+function syncGearModeUi(): void {
+  const isManual = sim.gearboxMode === 'manual';
+  if (gearModeBtn) {
+    gearModeBtn.textContent = isManual ? 'Gear: Manual' : 'Gear: Auto';
+    gearModeBtn.classList.toggle('manual-on', isManual);
+  }
+  touchGearDownBtn?.classList.toggle('hidden', !isManual);
+  touchGearUpBtn?.classList.toggle('hidden', !isManual);
+}
+
+const savedGearMode = localStorage.getItem('pitwall_gearbox_mode');
+if (savedGearMode === 'manual') {
+  sim.gearboxMode = 'manual';
+}
+syncGearModeUi();
+
+gearModeBtn?.addEventListener('click', () => {
+  sim.gearboxMode = sim.gearboxMode === 'auto' ? 'manual' : 'auto';
+  if (sim.gearboxMode === 'manual') {
+    const active = sim.drivers.find((d) => d.id === hud.selectedDriverId);
+    if (active) {
+      const bounds = [0, 72, 118, 162, 202, 240, 274, 304, 360];
+      sim.manualGear = 8;
+      for (let g = 1; g <= 8; g++) {
+        if (active.speedKmh < bounds[g]) {
+          sim.manualGear = g;
+          break;
+        }
+      }
+    }
+  }
+  localStorage.setItem('pitwall_gearbox_mode', sim.gearboxMode);
+  syncGearModeUi();
+});
+
+touchGearDownBtn?.addEventListener('click', () => sim.shiftGear(-1));
+touchGearUpBtn?.addEventListener('click', () => sim.shiftGear(1));
+
 window.addEventListener('keydown', (e) => {
-  if ((e.target as HTMLElement)?.tagName === 'SELECT') return;
+  const tag = (e.target as HTMLElement)?.tagName;
+  if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
   const k = e.key.toLowerCase();
   if (k === 'a' || e.key === 'ArrowLeft') driveInput.kbLeft = true;
   if (k === 'd' || e.key === 'ArrowRight') driveInput.kbRight = true;
   if (k === 'w' || e.key === 'ArrowUp') driveInput.kbGas = true;
   if (k === 's' || e.key === 'ArrowDown') driveInput.kbBrake = true;
+  if (sim.gearboxMode === 'manual' && !e.repeat) {
+    if (k === 'q') sim.shiftGear(-1);
+    if (k === 'e') sim.shiftGear(1);
+  }
 });
 
 window.addEventListener('keyup', (e) => {

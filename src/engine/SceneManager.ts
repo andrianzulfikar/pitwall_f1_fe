@@ -38,6 +38,12 @@ export class SceneManager {
   private readonly sparkVel: THREE.Vector3[] = [];
   private readonly sparkLife = new Float32Array(32);
   private readonly _sparkDummy = new THREE.Object3D();
+  private readonly _scuffColor = new THREE.Color(0x27272a);
+  private readonly looseWheelMesh: THREE.Mesh;
+  private readonly looseWheelPos = new THREE.Vector3(0, -100, 0);
+  private readonly looseWheelVel = new THREE.Vector3();
+  private looseWheelLife = 0;
+  private readonly prevDetachedState = new Map<number, string>();
 
   private isPaused = false;
   private rafId = 0;
@@ -114,6 +120,14 @@ export class SceneManager {
     this.sparkMesh.instanceMatrix.needsUpdate = true;
     this.scene.add(this.sparkMesh);
 
+    const looseWheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.38, 10);
+    looseWheelGeo.rotateZ(Math.PI / 2);
+    const looseWheelMat = new THREE.MeshLambertMaterial({ color: 0x111827, flatShading: true });
+    this.looseWheelMesh = new THREE.Mesh(looseWheelGeo, looseWheelMat);
+    this.looseWheelMesh.visible = false;
+    this.scene.add(this.looseWheelMesh);
+
+    this.simulation.setTrackCurvature(this.computeTrackCurvature());
     this.setCameraPreset('wide');
     this.camera.position.copy(this._camTargetPos);
     this.controls.target.copy(this._camTargetLook);
@@ -144,6 +158,33 @@ export class SceneManager {
     this.scene.add(hemi, dir);
   }
 
+  public updateCarColor(driverId: number, hexColor: string): void {
+    const car = this.circuit.cars.find((c) => c.id === driverId);
+    const mat = car?.mesh.userData.bodyMat as THREE.MeshLambertMaterial | undefined;
+    const base = car?.mesh.userData.baseColor as THREE.Color | undefined;
+    if (mat && /^#[0-9a-fA-F]{6}$/.test(hexColor)) {
+      mat.color.set(hexColor);
+      base?.set(hexColor);
+    }
+  }
+
+  private computeTrackCurvature(): number[] {
+    const count = 200;
+    const out: number[] = new Array(count);
+    const tPrev = new THREE.Vector3();
+    const tNext = new THREE.Vector3();
+    const cross = new THREE.Vector3();
+    for (let i = 0; i < count; i++) {
+      const tp = ((i - 1) / count + 1) % 1;
+      const tn = (i + 1) / count % 1;
+      this.circuit.trackCurve.getTangentAt(tp, tPrev).normalize();
+      this.circuit.trackCurve.getTangentAt(tn, tNext).normalize();
+      cross.crossVectors(tPrev, tNext);
+      out[i] = Math.max(-0.4, Math.min(0.4, cross.y * 18));
+    }
+    return out;
+  }
+
   public loadCircuit(circuitId: CircuitId): void {
     if (this.currentCircuitId === circuitId) return;
     this.scene.remove(this.circuit.group);
@@ -156,6 +197,7 @@ export class SceneManager {
     this.simulation.totalLaps = CIRCUITS[circuitId].totalLaps ?? 53;
     this.simulation.circuitLengthMeters = CIRCUITS[circuitId].lengthMeters;
     this.simulation.trackHalfWidth = CIRCUITS[circuitId].trackWidth * 0.5;
+    this.simulation.setTrackCurvature(this.computeTrackCurvature());
     this.simulation.reset();
     this.setCameraPreset(this.currentPreset);
     logger.info('Switched circuit', { circuitId, lengthMeters: CIRCUITS[circuitId].lengthMeters });
@@ -283,6 +325,21 @@ export class SceneManager {
       this.onFrame?.(dt);
       this.updateCars(dt);
       this.updateCrashSparks(dt);
+      if (this.looseWheelLife > 0) {
+        this.looseWheelLife -= dt;
+        this.looseWheelVel.y -= 18 * dt;
+        this.looseWheelPos.addScaledVector(this.looseWheelVel, dt);
+        if (this.looseWheelPos.y < 0.38) {
+          this.looseWheelPos.y = 0.38;
+          this.looseWheelVel.y = Math.abs(this.looseWheelVel.y) * 0.48;
+          this.looseWheelVel.x *= 0.85;
+          this.looseWheelVel.z *= 0.85;
+        }
+        this.looseWheelMesh.position.copy(this.looseWheelPos);
+        this.looseWheelMesh.rotation.x += 12 * dt;
+        this.looseWheelMesh.rotation.z += 7 * dt;
+        if (this.looseWheelLife <= 0) this.looseWheelMesh.visible = false;
+      }
       this.updateCamera(dt);
       this.renderer.render(this.scene, this.camera);
       if (this.currentPreset === 'onboard') {
@@ -362,6 +419,35 @@ export class SceneManager {
       car.mesh.lookAt(this._lookTarget);
       if (Math.abs(driver.spinAngle) > 0.001) {
         car.mesh.rotateY(driver.spinAngle);
+      }
+
+      // Visual kerusakan: bodi lecet menggelap, roda yang lepas hilang & terlempar, sasis miring
+      const bodyMat = car.mesh.userData.bodyMat as THREE.MeshLambertMaterial | undefined;
+      const baseColor = car.mesh.userData.baseColor as THREE.Color | undefined;
+      if (bodyMat && baseColor) {
+        bodyMat.color.copy(baseColor).lerp(this._scuffColor, driver.bodyDamage * 0.48);
+      }
+      const wheelsByKey = car.mesh.userData.wheelsByKey as Record<'fl' | 'fr' | 'rl' | 'rr', THREE.Group> | undefined;
+      if (wheelsByKey) {
+        wheelsByKey.fl.visible = driver.detachedWheel !== 'fl';
+        wheelsByKey.fr.visible = driver.detachedWheel !== 'fr';
+        wheelsByKey.rl.visible = driver.detachedWheel !== 'rl';
+        wheelsByKey.rr.visible = driver.detachedWheel !== 'rr';
+      }
+      const prevDet = this.prevDetachedState.get(driver.id) ?? 'none';
+      if (prevDet === 'none' && driver.detachedWheel !== 'none') {
+        this.looseWheelPos.copy(car.mesh.position).setY(car.mesh.position.y + 0.6);
+        this.looseWheelVel.set(
+          (Math.random() - 0.5) * 14 + driver.damagePullDir * 9,
+          8 + Math.random() * 4,
+          (Math.random() - 0.5) * 14
+        );
+        this.looseWheelLife = 2.6;
+        this.looseWheelMesh.visible = true;
+      }
+      this.prevDetachedState.set(driver.id, driver.detachedWheel);
+      if (driver.detachedWheel !== 'none') {
+        car.mesh.rotateZ(driver.damagePullDir * 0.14);
       }
 
       // Efek roda berputar (spin) & roda depan belok kanan/kiri
@@ -482,6 +568,27 @@ export class SceneManager {
     }
 
     this.controls.update();
+  }
+
+  public getTrackOutline2D(segments = 80): Array<{ x: number; z: number }> {
+    const pts = this.circuit.trackCurve.getPoints(segments);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const p of pts) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.z > maxZ) maxZ = p.z;
+    }
+    const span = Math.max(1, maxX - minX, maxZ - minZ);
+    const padX = (span - (maxX - minX)) * 0.5;
+    const padZ = (span - (maxZ - minZ)) * 0.5;
+    return pts.map((p) => ({
+      x: (p.x - minX + padX) / span,
+      z: (p.z - minZ + padZ) / span,
+    }));
   }
 
   public dispose(): void {

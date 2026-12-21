@@ -505,3 +505,161 @@ body.force-touch .touch-controls {
   .lobby-grid { grid-template-columns: 1fr; }
   .invite-toast { flex-direction: column; align-items: stretch; width: calc(100vw - 24px); }
 }
+
+/* First-page Start Menu (Single Player / Multiplayer) */
+.start-menu-overlay {
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(circle at 50% 25%, rgba(15, 23, 42, 0.88), rgba(4, 7, 15, 0.96));
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 70;
+}
+.start-menu-overlay.hidden { display: none; }
+.start-menu-card {
+  width: min(560px, 100%);
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 20px;
+  padding: 28px 26px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+}
+.start-menu-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: #38bdf8;
+}
+.start-menu-title {
+  margin: 0;
+  font-size: clamp(28px, 6vw, 40px);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: #f8fafc;
+}
+.start-menu-sub {
+  margin: 0;
+  font-size: 13px;
+  color: #94a3b8;
+}
+.start-menu-circuit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: #cbd5e1;
+}
+.start-menu-circuit select {
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 13px;
+}
+.mode-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 6px;
+}
+.mode-btn {
+  background: #131c31;
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 14px;
+  padding: 18px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.mode-btn:hover {
+  transform: translateY(-2px);
+  border-color: #38bdf8;
+  background: #1e293b;
+}
+.mode-btn.primary {
+  background: linear-gradient(160deg, #0c4a6e, #0f172a);
+  border-color: rgba(56, 189, 248, 0.65);
+}
+.mode-btn strong { font-size: 16px; }
+.mode-btn span { font-size: 11.5px; color: #cbd5e1; line-height: 1.35; }
+.mode-badge {
+  margin-top: 4px;
+  font-size: 11px !important;
+  font-weight: 700;
+  color: #6ee7b7 !important;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+@media (max-width: 520px) {
+  .mode-grid { grid-template-columns: 1fr; }
+}
+
+/* Live 2D Track Minimap & Player Flag Ranking */
+.live-track-widget {
+  position: fixed;
+  bottom: 72px;
+  left: 262px;
+  width: 192px;
+  background: rgba(11, 17, 32, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 12px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 22;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.live-rank-header {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #f8fafc;
+  letter-spacing: 0.04em;
+  display: flex;
+  justify-content: space-between;
+}
+.room-rank-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.room-flag-chip {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+}
+.room-flag-chip.is-me { background: #059669; border: 1px solid #6ee7b7; }
+.room-flag-chip.is-peer { background: #d97706; border: 1px solid #fcd34d; }
+#trackMinimapCanvas {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+@media (pointer: coarse), (max-width: 900px) {
+  .live-track-widget {
+    top: 56px;
+    bottom: auto;
+    left: 10px;
+    width: 148px;
+    padding: 6px;
+  }
+}

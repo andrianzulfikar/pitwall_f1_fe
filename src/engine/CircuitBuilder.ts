@@ -74,6 +74,8 @@ function createLowPolyF1Car(
   const car = new THREE.Group();
 
   const bodyMat = new THREE.MeshLambertMaterial({ color: teamColor, flatShading: true });
+  car.userData.bodyMat = bodyMat;
+  car.userData.baseColor = new THREE.Color(teamColor);
   const darkMat = new THREE.MeshLambertMaterial({ color: 0x1e293b, flatShading: true });
   const tyreMat = new THREE.MeshLambertMaterial({ color: tyreColor, flatShading: true });
   const shadowMat = new THREE.MeshBasicMaterial({
@@ -158,13 +160,14 @@ function createLowPolyF1Car(
   const spokeGeo = new THREE.BoxGeometry(0.4, 0.56, 0.1);
   const frontPivots: THREE.Group[] = [];
   const wheelSpinners: THREE.Group[] = [];
-  const wheelOffsets: Array<[number, number, number, boolean]> = [
-    [-0.98, 0.38, -1.65, true],
-    [0.98, 0.38, -1.65, true],
-    [-1.02, 0.38, 1.62, false],
-    [1.02, 0.38, 1.62, false],
+  const wheelsByKey: Record<'fl' | 'fr' | 'rl' | 'rr', THREE.Group> = {} as Record<'fl' | 'fr' | 'rl' | 'rr', THREE.Group>;
+  const wheelOffsets: Array<[number, number, number, boolean, 'fl' | 'fr' | 'rl' | 'rr']> = [
+    [-0.98, 0.38, -1.65, true, 'fl'],
+    [0.98, 0.38, -1.65, true, 'fr'],
+    [-1.02, 0.38, 1.62, false, 'rl'],
+    [1.02, 0.38, 1.62, false, 'rr'],
   ];
-  for (const [wx, wy, wz, isFront] of wheelOffsets) {
+  for (const [wx, wy, wz, isFront, key] of wheelOffsets) {
     const pivot = new THREE.Group();
     pivot.position.set(wx, wy, wz);
     const spinner = new THREE.Group();
@@ -174,6 +177,7 @@ function createLowPolyF1Car(
     pivot.add(spinner);
     car.add(pivot);
     wheelSpinners.push(spinner);
+    wheelsByKey[key] = pivot;
     if (isFront) frontPivots.push(pivot);
   }
 
@@ -181,6 +185,7 @@ function createLowPolyF1Car(
   car.userData.tyreMat = tyreMat;
   car.userData.frontPivots = frontPivots;
   car.userData.wheelSpinners = wheelSpinners;
+  car.userData.wheelsByKey = wheelsByKey;
   return car;
 }
 
