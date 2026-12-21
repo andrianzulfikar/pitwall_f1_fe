@@ -406,7 +406,11 @@ export class SceneManager {
       if (driver.pitState !== 'track') {
         pitCurve.getPointAt(Math.min(1, Math.max(0, driver.pitT)), this._pos);
         pitCurve.getTangentAt(Math.min(1, Math.max(0, driver.pitT)), this._tangent).normalize();
-        car.mesh.position.set(this._pos.x, Math.max(0.2, this._pos.y), this._pos.z);
+        const pitLift =
+          driver.pitState === 'pit_box'
+            ? Math.sin(Math.max(0, Math.min(1, 1 - driver.pitTimer / 2.6)) * Math.PI) * 0.42
+            : 0;
+        car.mesh.position.set(this._pos.x, Math.max(0.2, this._pos.y) + pitLift, this._pos.z);
       } else {
         trackCurve.getPointAt(driver.trackT, this._pos);
         trackCurve.getTangentAt(driver.trackT, this._tangent).normalize();
@@ -450,16 +454,22 @@ export class SceneManager {
         car.mesh.rotateZ(driver.damagePullDir * 0.14);
       }
 
-      // Efek roda berputar (spin) & roda depan belok kanan/kiri
+      // Efek roda berputar (spin) & roda depan belok kanan/kiri (+ animasi ganti ban di pit)
       const spinners = car.mesh.userData.wheelSpinners as THREE.Group[] | undefined;
       if (spinners) {
-        const spinDelta = (driver.speedKmh / 3.6 / 0.38) * dt;
+        const spinDelta =
+          driver.pitState === 'pit_box' ? 14 * dt : (driver.speedKmh / 3.6 / 0.38) * dt;
         for (const sp of spinners) sp.rotation.x -= spinDelta;
       }
       const pivots = car.mesh.userData.frontPivots as THREE.Group[] | undefined;
       if (pivots) {
         const isManual = this.simulation.manualDriveEnabled && driver.id === this.simulation.manualDriverId;
-        const targetSteer = isManual ? -this.simulation.manualSteer * 0.42 : 0;
+        const targetSteer =
+          driver.pitState === 'pit_box'
+            ? Math.sin(performance.now() * 0.015) * 0.25
+            : isManual
+              ? -this.simulation.manualSteer * 0.42
+              : 0;
         for (const pv of pivots) {
           pv.rotation.y += (targetSteer - pv.rotation.y) * Math.min(1, dt * 14);
         }

@@ -194,6 +194,58 @@ function applyLocalPlayerName(name: string): void {
   drv.code = toDriverCode(clean);
 }
 
+const damageBarFill = document.getElementById('damageBarFill');
+const damagePctLabel = document.getElementById('damagePctLabel');
+const damageStatusText = document.getElementById('damageStatusText');
+const pitAlertBanner = document.getElementById('pitAlertBanner');
+const pitAlertText = document.getElementById('pitAlertText');
+const pitAlertBoxBtn = document.getElementById('pitAlertBoxBtn');
+
+pitAlertBoxBtn?.addEventListener('click', () => {
+  sim.toggleBoxRequest(hud.selectedDriverId);
+  pitAlertBanner?.classList.add('hidden');
+  hud.render();
+});
+
+function updateDamageHud(): void {
+  const d = sim.drivers.find((x) => x.id === hud?.selectedDriverId);
+  if (!d) return;
+  const healthPct = Math.max(
+    0,
+    Math.min(100, Math.round((1 - d.bodyDamage * 0.7 - (d.detachedWheel !== 'none' ? 0.35 : 0)) * 100))
+  );
+  if (damagePctLabel) damagePctLabel.textContent = `${healthPct}%`;
+  if (damageBarFill) {
+    damageBarFill.style.width = `${healthPct}%`;
+    damageBarFill.classList.toggle('ok', healthPct > 65);
+    damageBarFill.classList.toggle('warn', healthPct <= 65 && healthPct > 40);
+    damageBarFill.classList.toggle('crit', healthPct <= 40);
+  }
+  if (damageStatusText) {
+    if (d.pitState === 'pit_box') {
+      damageStatusText.textContent = 'REPAIRING IN PIT...';
+    } else if (d.detachedWheel !== 'none') {
+      damageStatusText.textContent = 'BAN LEPAS! BOX SEGERA';
+    } else if (healthPct <= 55) {
+      damageStatusText.textContent = 'RUSAK BERAT! KE PIT';
+    } else if (d.bodyDamage > 0.1) {
+      damageStatusText.textContent = 'BODY LECET';
+    } else {
+      damageStatusText.textContent = 'PRIMA';
+    }
+  }
+  const needsPit = (healthPct <= 55 || d.detachedWheel !== 'none') && d.pitState === 'track' && !d.boxRequested;
+  if (pitAlertBanner) {
+    pitAlertBanner.classList.toggle('hidden', !needsPit);
+  }
+  if (pitAlertText && needsPit) {
+    pitAlertText.textContent =
+      d.detachedWheel !== 'none'
+        ? 'BAN LEPAS! Masuk pit untuk ganti ban & perbaikan!'
+        : `INTEGRITY ${healthPct}%! Masuk pit untuk perbaikan body.`;
+  }
+}
+
 sceneManager = new SceneManager(
   canvas,
   sim,
@@ -202,6 +254,7 @@ sceneManager = new SceneManager(
     fpsBadge.textContent = `${fps} FPS`;
     drawCallBadge.textContent = `${drawCalls} DC`;
     hud.render();
+    updateDamageHud();
     trackMinimap.render(sim.drivers, hud.selectedDriverId);
   },
   (dt) => {

@@ -663,3 +663,93 @@ body.force-touch .touch-controls {
     padding: 6px;
   }
 }
+
+/* Car Integrity / Health Bar & Pit Alert */
+.damage-hud {
+  position: fixed;
+  bottom: 72px;
+  right: 292px;
+  width: 196px;
+  background: rgba(11, 17, 32, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 12px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 22;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.damage-hud-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #cbd5e1;
+}
+.damage-pct { color: #f8fafc; font-variant-numeric: tabular-nums; }
+.damage-bar-track {
+  width: 100%;
+  height: 9px;
+  background: #1e293b;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+.damage-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.15s ease, background-color 0.2s ease;
+}
+.damage-bar-fill.ok { background: linear-gradient(90deg, #10b981, #34d399); }
+.damage-bar-fill.warn { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+.damage-bar-fill.crit { background: linear-gradient(90deg, #dc2626, #f87171); }
+.damage-status { font-size: 10.5px; font-weight: 700; color: #94a3b8; }
+
+.pit-alert-banner {
+  position: fixed;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(127, 29, 29, 0.95);
+  border: 1px solid #f87171;
+  border-radius: 12px;
+  padding: 9px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #fef2f2;
+  font-size: 12.5px;
+  font-weight: 700;
+  z-index: 45;
+  box-shadow: 0 10px 28px rgba(220, 38, 38, 0.45);
+  animation: pitAlertPulse 1.1s ease-in-out infinite alternate;
+}
+.pit-alert-banner.hidden { display: none; }
+.pit-alert-btn {
+  background: #ef4444;
+  color: #ffffff;
+  border: 1px solid #fca5a5;
+  border-radius: 8px;
+  padding: 5px 12px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.pit-alert-btn:hover { background: #dc2626; }
+@keyframes pitAlertPulse {
+  from { box-shadow: 0 0 12px rgba(239, 68, 68, 0.4); }
+  to { box-shadow: 0 0 26px rgba(239, 68, 68, 0.9); }
+}
+@media (pointer: coarse), (max-width: 900px) {
+  .damage-hud {
+    top: 56px;
+    bottom: auto;
+    right: 10px;
+    width: 146px;
+    padding: 6px 8px;
+  }
+}

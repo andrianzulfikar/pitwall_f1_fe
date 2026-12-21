@@ -610,6 +610,17 @@ export class RaceSimulation {
 
     if (d.pitState === 'pit_box') {
       d.pitTimer -= dt;
+      // Animasi perbaikan bertahap di pit box: bodi mulus kembali & pasang roda baru
+      if (d.bodyDamage > 0) {
+        d.bodyDamage = Math.max(0, d.bodyDamage - dt * 0.65);
+      }
+      if (d.detachedWheel !== 'none' && d.pitTimer <= 1.2) {
+        d.detachedWheel = 'none';
+        d.damagePullDir = 0;
+        if (d.isPlayer) {
+          this.emitRadio(d.lap, `${d.code} new tyre fitted! Checking bodywork...`);
+        }
+      }
       if (d.pitTimer <= 0) {
         // Pit stop adaptif: cek jarak mobil lain di fast lane agar tidak unsafe release
         const approachingCar = this.drivers.some(
