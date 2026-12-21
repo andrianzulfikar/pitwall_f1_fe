@@ -202,9 +202,9 @@ body.force-touch .right-panel {
 .touch-controls {
   display: none;
   position: fixed;
-  left: 6px;
-  right: 6px;
-  bottom: 12px;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
   justify-content: space-between;
   align-items: flex-end;
   pointer-events: none;
@@ -215,33 +215,67 @@ body.force-touch .touch-controls {
 }
 .touch-cluster {
   display: flex;
-  gap: 6px;
+  flex-direction: column;
+  gap: 10px;
   pointer-events: auto;
 }
+.touch-cluster.left {
+  align-items: flex-start;
+}
 .touch-cluster.right {
-  justify-content: flex-end;
+  align-items: flex-end;
+}
+.touch-row-secondary {
+  display: flex;
+  gap: 8px;
   flex-wrap: wrap;
-  max-width: 58vw;
+}
+.touch-row-primary {
+  display: flex;
+  align-items: flex-end;
+  gap: 18px;
 }
 .touch-btn {
-  min-width: 52px;
-  min-height: 52px;
-  padding: 6px 10px;
-  border-radius: 14px;
+  min-width: 42px;
+  min-height: 36px;
+  padding: 5px 9px;
+  border-radius: 10px;
   border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(15, 23, 42, 0.85);
+  background: rgba(15, 23, 42, 0.82);
   color: #f8fafc;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 800;
   cursor: pointer;
   backdrop-filter: blur(6px);
   user-select: none;
+  touch-action: manipulation;
+  transition: transform 0.08s ease, filter 0.08s ease;
 }
-.touch-btn:active { transform: scale(0.95); }
+.touch-row-primary .touch-btn {
+  min-width: 60px;
+  min-height: 58px;
+  border-radius: 16px;
+  font-size: 15px;
+  letter-spacing: 0.03em;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+#touchGasBtn {
+  min-width: 68px;
+  min-height: 64px;
+}
+.touch-btn:active {
+  transform: scale(0.93);
+  filter: brightness(1.18);
+}
+.touch-btn.steer {
+  background: rgba(30, 41, 59, 0.92);
+  border-color: rgba(148, 163, 184, 0.55);
+}
 .touch-btn.cyan { border-color: #38bdf8; color: #38bdf8; }
 .touch-btn.box { background: rgba(29, 78, 216, 0.9); border-color: #60a5fa; }
-.touch-btn.gas { background: rgba(16, 185, 129, 0.88); border-color: #34d399; color: #051b11; }
-.touch-btn.warn { background: rgba(220, 38, 38, 0.88); border-color: #f87171; }
+.touch-btn.gas { background: rgba(16, 185, 129, 0.92); border-color: #34d399; color: #051b11; }
+.touch-btn.warn { background: rgba(220, 38, 38, 0.92); border-color: #f87171; }
+.touch-btn.hidden { display: none; }
 .icon-btn.manual-on { background: #10b981; border-color: #10b981; color: #051b11; }
 
 .hidden { display: none !important; }
@@ -371,10 +405,19 @@ body.force-touch .touch-controls {
     bottom: 8px;
   }
   .touch-btn {
-    min-width: 44px;
-    min-height: 46px;
+    min-width: 40px;
+    min-height: 34px;
     padding: 4px 7px;
-    font-size: 11px;
+    font-size: 9.5px;
+  }
+  .touch-row-primary .touch-btn {
+    min-width: 58px;
+    min-height: 56px;
+    font-size: 14px;
+  }
+  #touchGasBtn {
+    min-width: 66px;
+    min-height: 62px;
   }
   .left-panel, .right-panel {
     width: 230px;
@@ -384,8 +427,8 @@ body.force-touch .touch-controls {
     display: flex;
   }
   .bottom-dock {
-    bottom: 66px;
-    max-width: calc(100vw - 24px);
+    bottom: 12px;
+    max-width: calc(100vw - 340px);
   }
   .speed-bar {
     padding: 3px 6px;

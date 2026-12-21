@@ -174,20 +174,28 @@
 
     <div class="touch-controls" id="touchControls">
       <div class="touch-cluster left">
-        <button class="touch-btn" id="touchSteerLeftBtn">◀</button>
-        <button class="touch-btn" id="touchSteerRightBtn">▶</button>
-        <button class="touch-btn" id="touchDriverBtn">DRV<br/><small id="touchDriverCode">#14</small></button>
-        <button class="touch-btn" id="touchCamBtn">CAM</button>
+        <div class="touch-row-secondary">
+          <button class="touch-btn" id="touchDriverBtn" aria-label="Ganti Pembalap">DRV <small id="touchDriverCode">#14</small></button>
+          <button class="touch-btn" id="touchCamBtn" aria-label="Ganti Kamera">CAM</button>
+        </div>
+        <div class="touch-row-primary">
+          <button class="touch-btn steer" id="touchSteerLeftBtn" aria-label="Belok Kiri">◀</button>
+          <button class="touch-btn steer" id="touchSteerRightBtn" aria-label="Belok Kanan">▶</button>
+        </div>
       </div>
       <div class="touch-cluster right">
-        <button class="touch-btn" id="touchPaceDownBtn">PACE -</button>
-        <button class="touch-btn" id="touchPaceUpBtn">PACE +</button>
-        <button class="touch-btn cyan" id="touchErsBtn">ERS</button>
-        <button class="touch-btn box" id="touchBoxBtn">BOX</button>
-        <button class="touch-btn hidden" id="touchGearDownBtn">G-</button>
-        <button class="touch-btn hidden" id="touchGearUpBtn">G+</button>
-        <button class="touch-btn warn" id="touchBrakeBtn">REM</button>
-        <button class="touch-btn gas" id="touchGasBtn">GAS</button>
+        <div class="touch-row-secondary">
+          <button class="touch-btn" id="touchPaceDownBtn" aria-label="Turunkan Pace">PACE -</button>
+          <button class="touch-btn" id="touchPaceUpBtn" aria-label="Naikkan Pace">PACE +</button>
+          <button class="touch-btn cyan" id="touchErsBtn" aria-label="Mode ERS">ERS</button>
+          <button class="touch-btn box" id="touchBoxBtn" aria-label="Masuk Pit Stop">BOX</button>
+          <button class="touch-btn hidden" id="touchGearDownBtn" aria-label="Turun Gigi">G-</button>
+          <button class="touch-btn hidden" id="touchGearUpBtn" aria-label="Naik Gigi">G+</button>
+        </div>
+        <div class="touch-row-primary">
+          <button class="touch-btn warn" id="touchBrakeBtn" aria-label="Rem">REM</button>
+          <button class="touch-btn gas" id="touchGasBtn" aria-label="Gas">GAS</button>
+        </div>
       </div>
     </div>
 
