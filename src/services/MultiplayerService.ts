@@ -28,6 +28,7 @@ export interface LobbyRoomInfo {
   circuitId: string;
   players: number;
   maxPlayers: number;
+  started?: boolean;
 }
 
 export interface LobbyInvite {
@@ -225,7 +226,7 @@ export class MultiplayerService {
     this.lobbyRoom?.send('set_profile', { name });
   }
 
-  public registerHostedRoom(roomCode: string, roomId: string, circuitId: string, players = 1): void {
+  public registerHostedRoom(roomCode: string, roomId: string, circuitId: string, players = 1, started = false): void {
     this.currentRoomCode = roomCode;
     this.currentRoomId = roomId;
     this.httpCircuitId = circuitId;
@@ -237,6 +238,7 @@ export class MultiplayerService {
         roomId,
         circuitId,
         players,
+        started,
       }).then(() => this.pollHttpLobby());
       return;
     }

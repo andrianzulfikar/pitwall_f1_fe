@@ -50,6 +50,8 @@ export class OnlineLobby {
   private lobbyStatus: 'offline' | 'connecting' | 'connected' | 'error' = 'offline';
   private activeRoomCode = '';
   private activeRoomId = '';
+  private isRoomHost = false;
+  private raceLaunched = false;
   private activeCircuit: CircuitId = 'monza';
   private feedbackMsg = '';
   private pendingInvite: LobbyInvite | null = null;
@@ -96,6 +98,15 @@ export class OnlineLobby {
           this.users = users;
           this.rooms = rooms;
           this.lobbyStatus = 'connected';
+          // Auto-start guest ketika host menekan 'Mulai Balapan'
+          if (this.mp.isHttpLobbyMode() && this.activeRoomCode && !this.raceLaunched && !this.isRoomHost) {
+            const myRoom = rooms.find((r) => r.roomCode === this.activeRoomCode);
+            if (myRoom?.started) {
+              this.raceLaunched = true;
+              this.enterHttpRoom(myRoom.roomCode, myRoom.roomId, (myRoom.circuitId as CircuitId) || this.activeCircuit, myRoom.players);
+              return;
+            }
+          }
           if (this.isOpen()) this.patchDynamicSections();
         },
         onInvite: (invite) => {
@@ -147,11 +158,11 @@ export class OnlineLobby {
     });
   }
 
-  private enterHttpRoom(roomCode: string, roomId: string, circuitId: CircuitId, players: number): void {
+  private enterHttpRoom(roomCode: string, roomId: string, circuitId: CircuitId, players: number, started = true): void {
     this.activeRoomCode = roomCode;
     this.activeRoomId = roomId;
     this.activeCircuit = circuitId;
-    this.mp.registerHostedRoom(roomCode, roomId, circuitId, players);
+    this.mp.registerHostedRoom(roomCode, roomId, circuitId, players, started);
     const select = document.getElementById('circuitSelect') as HTMLSelectElement | null;
     if (select && select.value !== circuitId) {
       select.value = circuitId;
@@ -161,14 +172,34 @@ export class OnlineLobby {
     this.close();
   }
 
+  private waitInHttpRoom(roomCode: string, roomId: string, circuitId: CircuitId, players: number, asHost: boolean): void {
+    this.activeRoomCode = roomCode;
+    this.activeRoomId = roomId;
+    this.activeCircuit = circuitId;
+    this.isRoomHost = asHost;
+    this.raceLaunched = false;
+
+    const existing = this.rooms.find((r) => r.roomCode === roomCode);
+    if (!asHost && existing?.started) {
+      this.raceLaunched = true;
+      this.enterHttpRoom(roomCode, roomId, circuitId, players);
+      return;
+    }
+
+    if (asHost) {
+      this.mp.registerHostedRoom(roomCode, roomId, circuitId, players, false);
+      this.feedbackMsg = `Room ${roomCode} dibuat. Tunggu pemain lain masuk, lalu tekan Mulai Balapan.`;
+    } else {
+      this.feedbackMsg = `Bergabung di Room ${roomCode}. Menunggu host memulai balapan...`;
+    }
+    this.patchDynamicSections();
+  }
+
   private async ensureHostedRoom(): Promise<boolean> {
     if (this.activeRoomId && (this.mp.isConnected() || this.mp.isHttpLobbyMode())) return true;
     const roomCode = this.activeRoomCode || generateRoomCode();
     if (this.mp.isHttpLobbyMode()) {
-      this.activeRoomCode = roomCode;
-      this.activeRoomId = roomCode;
-      this.mp.registerHostedRoom(roomCode, roomCode, this.activeCircuit, 1);
-      this.cb.onHttpRoomEnter?.(roomCode, this.activeCircuit);
+      this.waitInHttpRoom(roomCode, roomCode, this.activeCircuit, 1, true);
       return true;
     }
     const roomId = await this.cb.onCreateOrJoin({
@@ -229,7 +260,7 @@ export class OnlineLobby {
       if (!target) return;
       const cid = (target.circuitId as CircuitId) || 'monza';
       if (this.mp.isHttpLobbyMode()) {
-        this.enterHttpRoom(target.roomCode, target.roomId || target.roomCode, cid, 2);
+        this.waitInHttpRoom(target.roomCode, target.roomId || target.roomCode, cid, 2, false);
         return;
       }
       const joined = await this.cb.onCreateOrJoin({
@@ -311,7 +342,9 @@ export class OnlineLobby {
       this.cb.onLeaveRace();
       this.activeRoomCode = '';
       this.activeRoomId = '';
-      this.feedbackMsg = 'Keluar dari balapan online.';
+      this.isRoomHost = false;
+      this.raceLaunched = false;
+      this.feedbackMsg = 'Keluar dari room.';
       this.patchDynamicSections();
     });
     this.overlay.querySelector('#lobbyReconnectBtn')?.addEventListener('click', () => {
@@ -348,7 +381,7 @@ export class OnlineLobby {
       }
       const cid = (target.circuitId as CircuitId) || 'monza';
       if (this.mp.isHttpLobbyMode()) {
-        this.enterHttpRoom(target.roomCode, target.roomId, cid, target.players + 1);
+        this.waitInHttpRoom(target.roomCode, target.roomId, cid, target.players + 1, false);
         return;
       }
       const joined = await this.cb.onCreateOrJoin({
@@ -374,7 +407,7 @@ export class OnlineLobby {
         const roomCode = btn.dataset.joinCode || '';
         const circuitId = (btn.dataset.joinCircuit as CircuitId) || 'monza';
         if (this.mp.isHttpLobbyMode()) {
-          this.enterHttpRoom(roomCode, roomId, circuitId, 2);
+          this.waitInHttpRoom(roomCode, roomId, circuitId, 2, false);
           return;
         }
         const joined = await this.cb.onCreateOrJoin({ mode: 'player', roomId, roomCode, circuitId });
@@ -412,7 +445,9 @@ export class OnlineLobby {
       const target = ev.target as HTMLElement;
       if (target.closest('#lobbyStartRaceBtn')) {
         if (this.mp.isHttpLobbyMode() && this.activeRoomCode) {
-          this.enterHttpRoom(this.activeRoomCode, this.activeRoomId, this.activeCircuit, 1);
+          this.raceLaunched = true;
+          const playersCount = Math.max(1, this.rooms.find((r) => r.roomCode === this.activeRoomCode)?.players ?? 1);
+          this.enterHttpRoom(this.activeRoomCode, this.activeRoomId, this.activeCircuit, playersCount, true);
         } else {
           this.close();
         }
@@ -459,7 +494,11 @@ export class OnlineLobby {
     if (hostSlot) {
       if (this.activeRoomId) {
         hostSlot.classList.remove('hidden');
-        hostSlot.innerHTML = `<span>Room aktif: <strong>${this.escapeHtml(this.activeRoomCode)}</strong></span><button id="lobbyCopyLinkBtn">Copy Invite Link</button><button id="lobbyStartRaceBtn" class="btn-primary">Mulai Balapan</button>`;
+        if (this.isRoomHost || !this.mp.isHttpLobbyMode()) {
+          hostSlot.innerHTML = `<span>Room aktif: <strong>${this.escapeHtml(this.activeRoomCode)}</strong></span><button id="lobbyCopyLinkBtn">Copy Invite Link</button><button id="lobbyStartRaceBtn" class="btn-primary">Mulai Balapan</button>`;
+        } else {
+          hostSlot.innerHTML = `<span>Room: <strong>${this.escapeHtml(this.activeRoomCode)}</strong> · Menunggu host memulai balapan...</span>`;
+        }
       } else {
         hostSlot.classList.add('hidden');
         hostSlot.innerHTML = '';
