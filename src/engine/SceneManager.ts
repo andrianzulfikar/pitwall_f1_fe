@@ -115,6 +115,7 @@ export class SceneManager {
     this.setupLights();
     this.circuit = buildCircuit(this.currentCircuitId, QUALITY_PRESETS[initialQuality].treeCount);
     this.simulation.trackHalfWidth = CIRCUITS[this.currentCircuitId].trackWidth * 0.5;
+    this.simulation.worldTrackLengthMeters = Math.max(400, this.circuit.trackCurve.getLength());
     this.scene.add(this.circuit.group);
 
     // Setup pooled crash sparks
@@ -209,6 +210,7 @@ export class SceneManager {
     this.simulation.totalLaps = CIRCUITS[circuitId].totalLaps ?? 53;
     this.simulation.circuitLengthMeters = CIRCUITS[circuitId].lengthMeters;
     this.simulation.trackHalfWidth = CIRCUITS[circuitId].trackWidth * 0.5;
+    this.simulation.worldTrackLengthMeters = Math.max(400, this.circuit.trackCurve.getLength());
     this.simulation.setTrackCurvature(this.computeTrackCurvature());
     this.simulation.reset();
     this.setCameraPreset(this.currentPreset);
@@ -436,8 +438,9 @@ export class SceneManager {
 
       this._lookTarget.copy(car.mesh.position).sub(this._tangent);
       car.mesh.lookAt(this._lookTarget);
-      if (Math.abs(driver.spinAngle) > 0.001) {
-        car.mesh.rotateY(driver.spinAngle);
+      const totalYaw = driver.headingOffset + driver.spinAngle;
+      if (Math.abs(totalYaw) > 0.001) {
+        car.mesh.rotateY(totalYaw);
       }
       if (Math.abs(driver.pitchAngle) > 0.001) {
         car.mesh.rotateX(driver.pitchAngle);
@@ -669,6 +672,12 @@ export class SceneManager {
       const car = this.circuit.cars.find((c) => c.id === this.focusDriverId) ?? this.circuit.cars[0];
       const driver = this.simulation.drivers.find((d) => d.id === car.id);
       const t = driver?.trackT ?? 0;
+      const spd = driver?.speedKmh ?? 0;
+      const targetFov = 65 + (Math.min(330, spd) / 330) * 17;
+      if (Math.abs(this.camera.fov - targetFov) > 0.15) {
+        this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
+        this.camera.updateProjectionMatrix();
+      }
       this.circuit.trackCurve.getTangentAt(t, this._tangent).normalize();
       this.camera.position.set(
         car.mesh.position.x - this._tangent.x * 0.85 + sx,

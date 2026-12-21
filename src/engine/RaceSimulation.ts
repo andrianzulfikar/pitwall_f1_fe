@@ -36,6 +36,7 @@ export interface DriverState {
   lateralVelocity: number;
   spinAngle: number;
   spinVelocity: number;
+  headingOffset: number;
   bodyDamage: number;
   detachedWheel: 'none' | 'fl' | 'fr' | 'rl' | 'rr';
   damagePullDir: number;
@@ -125,6 +126,7 @@ export class RaceSimulation {
   public isRemoteControlled = false;
   public totalLaps = TOTAL_LAPS;
   public circuitLengthMeters = 5793;
+  public worldTrackLengthMeters = 0;
   public trackHalfWidth = 6.0;
   public trackTempC = 32.0;
   public waterPct = 0;
@@ -149,7 +151,6 @@ export class RaceSimulation {
   public gearboxMode: 'auto' | 'manual' = 'auto';
   public manualGear = 1;
   private trackCurvatures: number[] = [];
-  private manualSteerVel = 0;
 
   public setTrackCurvature(curvatures: number[]): void {
     this.trackCurvatures = curvatures;
@@ -169,6 +170,7 @@ export class RaceSimulation {
     d.lateralVelocity = 0;
     d.spinAngle = 0;
     d.spinVelocity = 0;
+    d.headingOffset = 0;
     d.bodyDamage = 0;
     d.detachedWheel = 'none';
     d.damagePullDir = 0;
@@ -262,6 +264,7 @@ export class RaceSimulation {
         lateralVelocity: 0,
         spinAngle: 0,
         spinVelocity: 0,
+        headingOffset: 0,
         bodyDamage: 0,
         detachedWheel: 'none',
         damagePullDir: 0,
@@ -562,25 +565,28 @@ export class RaceSimulation {
           d.spinVelocity += Math.sin(performance.now() * 0.022) * 0.9 * dt;
         }
       }
-      // Belok responsif & mudah dikontrol, tetap terasa gaya sentrifugal ringan di tikungan tajam
-      const speedNorm = Math.min(1.25, speedKmh / 120);
-      const steerAuthority = Math.max(0.75, 1.0 - Math.max(0, speedKmh - 200) / 600);
-      const targetSteerVel = this.manualSteer * 13.5 * steerAuthority;
-      this.manualSteerVel += (targetSteerVel - this.manualSteerVel) * Math.min(1, dt * 14);
-      if (this.manualSteer === 0 && Math.abs(this.manualSteerVel) < 0.05) {
-        this.manualSteerVel = 0;
+      // True manual heading (tanpa auto-steer tikungan):
+      // Jika tidak belok saat masuk tikungan, jalan berputar di bawah mobil sehingga mobil meluncur lurus keluar
+      const speedMsNow = speedKmh / 3.6;
+      if (this.manualSteer !== 0) {
+        d.headingOffset = Math.max(-0.68, Math.min(0.68, d.headingOffset - this.manualSteer * 1.65 * dt));
+      } else {
+        d.headingOffset *= Math.exp(-2.2 * dt);
+        if (Math.abs(d.headingOffset) < 0.005) d.headingOffset = 0;
       }
-      d.laneOffset += this.manualSteerVel * dt;
 
-      if (this.trackCurvatures.length > 0 && speedKmh > 75) {
+      if (this.trackCurvatures.length > 0 && speedKmh > 25) {
         const cIdx = Math.floor((((d.trackT % 1) + 1) % 1) * this.trackCurvatures.length) % this.trackCurvatures.length;
-        const rawCurvature = this.trackCurvatures[cIdx];
-        const curvature = Math.abs(rawCurvature) < 0.09 ? 0 : rawCurvature;
-        if (curvature !== 0) {
-          const centrifugalPush = Math.max(-3.5, Math.min(3.5, curvature * speedNorm * speedNorm * 2.4)) * dt;
-          d.laneOffset += centrifugalPush;
+        const curvature = this.trackCurvatures[cIdx];
+        if (Math.abs(curvature) > 0.025) {
+          d.headingOffset = Math.max(
+            -0.78,
+            Math.min(0.78, d.headingOffset + curvature * (speedMsNow / 35) * 0.55 * dt)
+          );
         }
       }
+
+      d.laneOffset += -Math.sin(d.headingOffset) * speedMsNow * 0.65 * dt;
 
       if (this.manualBrake > 0) {
         speedKmh = Math.max(0, speedKmh - 245 * this.manualBrake * dt);
@@ -665,7 +671,8 @@ export class RaceSimulation {
     }
 
     const speedMs = speedKmh / 3.6;
-    const progressDelta = (speedMs / this.circuitLengthMeters) * dt;
+    const effectiveLength = this.worldTrackLengthMeters > 0 ? this.worldTrackLengthMeters : this.circuitLengthMeters;
+    const progressDelta = (speedMs / effectiveLength) * dt;
 
     const prevT = d.trackT;
     d.trackT = (d.trackT + progressDelta) % 1;
