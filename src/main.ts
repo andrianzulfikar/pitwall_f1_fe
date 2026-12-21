@@ -194,9 +194,9 @@ function applyLocalPlayerName(name: string): void {
   drv.code = toDriverCode(clean);
 }
 
-const damageBarFill = document.getElementById('damageBarFill');
-const damagePctLabel = document.getElementById('damagePctLabel');
-const damageStatusText = document.getElementById('damageStatusText');
+const gearCircleVal = document.getElementById('gearCircleVal');
+const integrityCircle = document.getElementById('integrityCircle');
+const integrityCircleVal = document.getElementById('integrityCircleVal');
 const pitAlertBanner = document.getElementById('pitAlertBanner');
 const pitAlertText = document.getElementById('pitAlertText');
 const pitAlertBoxBtn = document.getElementById('pitAlertBoxBtn');
@@ -214,25 +214,11 @@ function updateDamageHud(): void {
     0,
     Math.min(100, Math.round((1 - d.bodyDamage * 0.7 - (d.detachedWheel !== 'none' ? 0.35 : 0)) * 100))
   );
-  if (damagePctLabel) damagePctLabel.textContent = `${healthPct}%`;
-  if (damageBarFill) {
-    damageBarFill.style.width = `${healthPct}%`;
-    damageBarFill.classList.toggle('ok', healthPct > 65);
-    damageBarFill.classList.toggle('warn', healthPct <= 65 && healthPct > 40);
-    damageBarFill.classList.toggle('crit', healthPct <= 40);
-  }
-  if (damageStatusText) {
-    if (d.pitState === 'pit_box') {
-      damageStatusText.textContent = 'REPAIRING IN PIT...';
-    } else if (d.detachedWheel !== 'none') {
-      damageStatusText.textContent = 'BAN LEPAS! BOX SEGERA';
-    } else if (healthPct <= 55) {
-      damageStatusText.textContent = 'RUSAK BERAT! KE PIT';
-    } else if (d.bodyDamage > 0.1) {
-      damageStatusText.textContent = 'BODY LECET';
-    } else {
-      damageStatusText.textContent = 'PRIMA';
-    }
+  if (integrityCircleVal) integrityCircleVal.textContent = `${healthPct}%`;
+  if (integrityCircle) {
+    const ringColor = healthPct > 65 ? '#10b981' : healthPct > 40 ? '#f59e0b' : '#ef4444';
+    integrityCircle.style.setProperty('--pct', String(healthPct));
+    integrityCircle.style.setProperty('--ring', ringColor);
   }
   const needsPit = (healthPct <= 55 || d.detachedWheel !== 'none') && d.pitState === 'track' && !d.boxRequested;
   if (pitAlertBanner) {
@@ -302,6 +288,9 @@ sceneManager = new SceneManager(
       );
       if (gearBadge) {
         gearBadge.textContent = `G${activeGear}`;
+      }
+      if (gearCircleVal) {
+        gearCircleVal.textContent = String(activeGear);
       }
     }
     audio.updateRain(sim.waterPct > 20 && sim.speedMultiplier > 0);

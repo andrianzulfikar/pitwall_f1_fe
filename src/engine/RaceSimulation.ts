@@ -512,32 +512,24 @@ export class RaceSimulation {
           d.spinVelocity += Math.sin(performance.now() * 0.022) * 0.9 * dt;
         }
       }
-      // Tanpa driving assist: inersia setir, understeer di kecepatan tinggi,
-      // gaya sentrifugal tikungan mendorong mobil keluar, & oversteer saat rem sambil belok
-      const speedNorm = Math.min(1.4, speedKmh / 110);
-      const steerAuthority = Math.max(0.42, 1.0 - Math.max(0, speedKmh - 140) / 380);
-      const targetSteerVel = this.manualSteer * 8.2 * steerAuthority;
-      this.manualSteerVel += (targetSteerVel - this.manualSteerVel) * Math.min(1, dt * 7.5);
-      if (this.manualSteer === 0 && Math.abs(this.manualSteerVel) < 0.02) {
+      // Belok responsif & mudah dikontrol, tetap terasa gaya sentrifugal ringan di tikungan tajam
+      const speedNorm = Math.min(1.25, speedKmh / 120);
+      const steerAuthority = Math.max(0.75, 1.0 - Math.max(0, speedKmh - 200) / 600);
+      const targetSteerVel = this.manualSteer * 13.5 * steerAuthority;
+      this.manualSteerVel += (targetSteerVel - this.manualSteerVel) * Math.min(1, dt * 14);
+      if (this.manualSteer === 0 && Math.abs(this.manualSteerVel) < 0.05) {
         this.manualSteerVel = 0;
       }
       d.laneOffset += this.manualSteerVel * dt;
 
-      if (this.trackCurvatures.length > 0 && speedKmh > 60) {
+      if (this.trackCurvatures.length > 0 && speedKmh > 75) {
         const cIdx = Math.floor((((d.trackT % 1) + 1) % 1) * this.trackCurvatures.length) % this.trackCurvatures.length;
         const rawCurvature = this.trackCurvatures[cIdx];
-        // Deadzone agar di trek lurus tidak ada tarikan ke kanan/kiri
-        const curvature = Math.abs(rawCurvature) < 0.065 ? 0 : rawCurvature;
+        const curvature = Math.abs(rawCurvature) < 0.09 ? 0 : rawCurvature;
         if (curvature !== 0) {
-          const centrifugalPush = Math.max(-9, Math.min(9, curvature * speedNorm * speedNorm * 6.5)) * dt;
+          const centrifugalPush = Math.max(-3.5, Math.min(3.5, curvature * speedNorm * speedNorm * 2.4)) * dt;
           d.laneOffset += centrifugalPush;
-          if (Math.abs(curvature) > 0.1 && speedKmh > 180) {
-            d.spinVelocity += curvature * (speedKmh / 260) * 1.1 * dt;
-          }
         }
-      }
-      if (this.manualBrake > 0.4 && Math.abs(this.manualSteer) > 0.2 && speedKmh > 120) {
-        d.spinVelocity += -this.manualSteer * 2.4 * this.manualBrake * dt;
       }
 
       if (this.manualBrake > 0) {
