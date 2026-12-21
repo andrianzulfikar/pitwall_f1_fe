@@ -39,6 +39,12 @@ export interface DriverState {
   bodyDamage: number;
   detachedWheel: 'none' | 'fl' | 'fr' | 'rl' | 'rr';
   damagePullDir: number;
+  airHeight: number;
+  airVelocity: number;
+  rollAngle: number;
+  rollVelocity: number;
+  pitchAngle: number;
+  pitchVelocity: number;
   isRemotePeer?: boolean;
   targetLaneOffset?: number;
 }
@@ -166,6 +172,12 @@ export class RaceSimulation {
     d.bodyDamage = 0;
     d.detachedWheel = 'none';
     d.damagePullDir = 0;
+    d.airHeight = 0;
+    d.airVelocity = 0;
+    d.rollAngle = 0;
+    d.rollVelocity = 0;
+    d.pitchAngle = 0;
+    d.pitchVelocity = 0;
     this.crashCooldown.delete(d.id);
   }
 
@@ -253,6 +265,12 @@ export class RaceSimulation {
         bodyDamage: 0,
         detachedWheel: 'none',
         damagePullDir: 0,
+        airHeight: 0,
+        airVelocity: 0,
+        rollAngle: 0,
+        rollVelocity: 0,
+        pitchAngle: 0,
+        pitchVelocity: 0,
       });
     }
   }
@@ -454,6 +472,25 @@ export class RaceSimulation {
             }
           }
 
+          // Efek tertabrak hebat / terpelanting saat tabrakan kecepatan tinggi (mis. rear-end >= 75 km/h)
+          if (relSpeed >= 75) {
+            const launch = Math.min(14, 6.5 + (relSpeed - 75) * 0.06);
+            const victim = a.totalProgress >= b.totalProgress ? a : b;
+            const other = victim === a ? b : a;
+            victim.airVelocity = launch;
+            victim.rollVelocity += pushDir * (7.5 + relSpeed * 0.04);
+            victim.pitchVelocity += -4.5;
+            victim.lateralVelocity += pushDir * 8.0;
+            victim.spinVelocity += pushDir * 4.5;
+
+            other.airVelocity = Math.max(other.airVelocity, launch * 0.38);
+            other.pitchVelocity += 2.2;
+            if (victim.isPlayer || other.isPlayer) {
+              const p = victim.isPlayer ? victim : other;
+              this.emitRadio(p.lap, `HEAVY CRASH! ${p.code} launched into the air!`);
+            }
+          }
+
           this.onCollision?.(a.id);
           this.onCollision?.(b.id);
           if (a.isPlayer || b.isPlayer) {
@@ -587,6 +624,37 @@ export class RaceSimulation {
       if (Math.abs(d.spinAngle) < 0.002 && Math.abs(d.spinVelocity) < 0.002) {
         d.spinAngle = 0;
         d.spinVelocity = 0;
+      }
+    }
+    // Integrasi lompatan / terpelanting + roll & pitch flip
+    if (d.airHeight > 0 || d.airVelocity > 0) {
+      d.airVelocity -= 24 * dt;
+      d.airHeight += d.airVelocity * dt;
+      if (d.airHeight <= 0) {
+        d.airHeight = 0;
+        d.airVelocity = Math.abs(d.airVelocity) > 2.2 ? Math.abs(d.airVelocity) * 0.42 : 0;
+      }
+    }
+    if (d.airHeight > 0.05) {
+      d.rollAngle += d.rollVelocity * dt;
+      d.pitchAngle += d.pitchVelocity * dt;
+    } else if (
+      Math.abs(d.rollAngle) > 0.01 ||
+      Math.abs(d.rollVelocity) > 0.01 ||
+      Math.abs(d.pitchAngle) > 0.01 ||
+      Math.abs(d.pitchVelocity) > 0.01
+    ) {
+      d.rollVelocity += (-d.rollAngle * 16 - d.rollVelocity * 6) * dt;
+      d.pitchVelocity += (-d.pitchAngle * 16 - d.pitchVelocity * 6) * dt;
+      d.rollAngle += d.rollVelocity * dt;
+      d.pitchAngle += d.pitchVelocity * dt;
+      if (Math.abs(d.rollAngle) < 0.01 && Math.abs(d.rollVelocity) < 0.02) {
+        d.rollAngle = 0;
+        d.rollVelocity = 0;
+      }
+      if (Math.abs(d.pitchAngle) < 0.01 && Math.abs(d.pitchVelocity) < 0.02) {
+        d.pitchAngle = 0;
+        d.pitchVelocity = 0;
       }
     }
     const outerLimit = this.trackHalfWidth + 6.5;

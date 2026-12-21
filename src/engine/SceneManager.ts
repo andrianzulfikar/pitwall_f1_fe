@@ -222,11 +222,14 @@ export class SceneManager {
   public triggerCrashEffect(driverId: number): void {
     const car = this.circuit.cars.find((c) => c.id === driverId);
     if (!car) return;
-    if (driverId === this.focusDriverId || this.simulation.drivers.find((d) => d.id === driverId)?.isPlayer) {
-      this.shakeTimer = 0.28;
+    const drv = this.simulation.drivers.find((d) => d.id === driverId);
+    const isHeavy = (drv?.airVelocity ?? 0) > 2;
+    if (driverId === this.focusDriverId || drv?.isPlayer) {
+      this.shakeTimer = isHeavy ? 0.55 : 0.28;
     }
+    const maxSparks = isHeavy ? 24 : 12;
     let spawned = 0;
-    for (let i = 0; i < this.sparkCount && spawned < 12; i++) {
+    for (let i = 0; i < this.sparkCount && spawned < maxSparks; i++) {
       if (this.sparkLife[i] <= 0) {
         this.sparkPos[i].copy(car.mesh.position).setY(car.mesh.position.y + 0.7);
         this.sparkVel[i].set(
@@ -428,13 +431,19 @@ export class SceneManager {
         trackCurve.getTangentAt(driver.trackT, this._tangent).normalize();
         this._right.crossVectors(this._tangent, this._up).normalize();
         car.mesh.position.copy(this._pos).addScaledVector(this._right, driver.laneOffset);
-        car.mesh.position.y = Math.max(0.2, car.mesh.position.y);
+        car.mesh.position.y = Math.max(0.2, car.mesh.position.y) + driver.airHeight;
       }
 
       this._lookTarget.copy(car.mesh.position).sub(this._tangent);
       car.mesh.lookAt(this._lookTarget);
       if (Math.abs(driver.spinAngle) > 0.001) {
         car.mesh.rotateY(driver.spinAngle);
+      }
+      if (Math.abs(driver.pitchAngle) > 0.001) {
+        car.mesh.rotateX(driver.pitchAngle);
+      }
+      if (Math.abs(driver.rollAngle) > 0.001) {
+        car.mesh.rotateZ(driver.rollAngle);
       }
 
       // Visual kerusakan: bodi lecet menggelap, roda yang lepas hilang & terlempar, sasis miring
