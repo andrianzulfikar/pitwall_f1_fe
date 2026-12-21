@@ -56,6 +56,7 @@ export class AudioManager {
   private smoothedRpm = 6200;
   private shiftCutUntil = 0;
   private blipUntil = 0;
+  private lastShiftTime = 0;
   private isLoaded = false;
   public enabled = true;
 
@@ -220,6 +221,7 @@ export class AudioManager {
       return forcedGear ? Math.max(1, Math.min(8, forcedGear)) : 1;
     }
 
+    const now = this.ctx.currentTime;
     let gear = 8;
     if (forcedGear !== undefined && forcedGear >= 1 && forcedGear <= 8) {
       gear = Math.round(forcedGear);
@@ -230,10 +232,20 @@ export class AudioManager {
           break;
         }
       }
+      // Hysteresis & jeda minimum 0.38s agar perpindahan gigi auto tidak terlalu cepat/bolak-balik
+      if (this.lastGear > 0 && gear !== this.lastGear) {
+        if (now - this.lastShiftTime < 0.38) {
+          gear = this.lastGear;
+        } else if (gear > this.lastGear && speedKmh < GEAR_SPEED_BOUNDS[this.lastGear] + 6) {
+          gear = this.lastGear;
+        } else if (gear < this.lastGear && speedKmh > GEAR_SPEED_BOUNDS[this.lastGear - 1] - 6) {
+          gear = this.lastGear;
+        }
+      }
     }
 
-    const now = this.ctx.currentTime;
     if (this.lastGear > 0 && gear !== this.lastGear) {
+      this.lastShiftTime = now;
       if (gear > this.lastGear) {
         this.shiftCutUntil = now + 0.055;
         this.playSfx('gear_shift', 0.22);

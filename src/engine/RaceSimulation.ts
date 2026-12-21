@@ -551,7 +551,8 @@ export class RaceSimulation {
         const gearCaps = [0, 78, 124, 168, 208, 246, 280, 310, 345];
         const baseMax = this.gearboxMode === 'manual' ? gearCaps[this.manualGear] : 340;
         const maxManualSpeed = baseMax * weatherPenalty * scFactor * damageFactor;
-        speedKmh = Math.min(maxManualSpeed, speedKmh + 145 * this.manualThrottle * dt);
+        const accelKmhPerSec = Math.max(22, 68 * (1 - speedKmh / 390));
+        speedKmh = Math.min(maxManualSpeed, speedKmh + accelKmhPerSec * this.manualThrottle * dt);
       } else {
         // Default tanpa throttle: perlambatan natural (drag + engine braking)
         speedKmh = Math.max(0, speedKmh - 48 * dt);
