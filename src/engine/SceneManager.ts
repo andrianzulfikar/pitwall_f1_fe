@@ -19,6 +19,7 @@ export class SceneManager {
   private readonly canvas: HTMLCanvasElement;
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly rearCamera: THREE.PerspectiveCamera;
   private readonly controls: OrbitControls;
   private renderer: THREE.WebGLRenderer;
   private circuit: BuiltCircuit;
@@ -26,7 +27,17 @@ export class SceneManager {
   private quality: QualityPreset;
   private currentCircuitId: CircuitId = 'monza';
   private currentPreset: CameraPreset = 'wide';
+  private focusDriverId = 1;
   private isTransitioning = false;
+  private shakeTimer = 0;
+
+  // Pooled spark particles untuk efek tabrakan (zero-allocation)
+  private readonly sparkCount = 32;
+  private readonly sparkMesh: THREE.InstancedMesh;
+  private readonly sparkPos: THREE.Vector3[] = [];
+  private readonly sparkVel: THREE.Vector3[] = [];
+  private readonly sparkLife = new Float32Array(32);
+  private readonly _sparkDummy = new THREE.Object3D();
 
   private isPaused = false;
   private rafId = 0;
@@ -66,6 +77,7 @@ export class SceneManager {
     this.scene.fog = new THREE.Fog(0x8ec5e8, 1500, 5500);
 
     this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.5, 6000);
+    this.rearCamera = new THREE.PerspectiveCamera(58, 240 / 72, 0.5, 450);
     this.renderer = this.createRenderer(initialQuality);
 
     this.controls = new OrbitControls(this.camera, this.canvas);
@@ -84,7 +96,23 @@ export class SceneManager {
 
     this.setupLights();
     this.circuit = buildCircuit(this.currentCircuitId, QUALITY_PRESETS[initialQuality].treeCount);
+    this.simulation.trackHalfWidth = CIRCUITS[this.currentCircuitId].trackWidth * 0.5;
     this.scene.add(this.circuit.group);
+
+    // Setup pooled crash sparks
+    const sparkGeo = new THREE.BoxGeometry(0.45, 0.45, 0.45);
+    const sparkMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+    this.sparkMesh = new THREE.InstancedMesh(sparkGeo, sparkMat, this.sparkCount);
+    for (let i = 0; i < this.sparkCount; i++) {
+      this.sparkPos.push(new THREE.Vector3(0, -100, 0));
+      this.sparkVel.push(new THREE.Vector3());
+      this._sparkDummy.position.set(0, -100, 0);
+      this._sparkDummy.scale.setScalar(0.001);
+      this._sparkDummy.updateMatrix();
+      this.sparkMesh.setMatrixAt(i, this._sparkDummy.matrix);
+    }
+    this.sparkMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.sparkMesh);
 
     this.setCameraPreset('wide');
     this.camera.position.copy(this._camTargetPos);
@@ -127,13 +155,49 @@ export class SceneManager {
     this.scene.add(this.circuit.group);
     this.simulation.totalLaps = CIRCUITS[circuitId].totalLaps ?? 53;
     this.simulation.circuitLengthMeters = CIRCUITS[circuitId].lengthMeters;
+    this.simulation.trackHalfWidth = CIRCUITS[circuitId].trackWidth * 0.5;
+    this.simulation.reset();
     this.setCameraPreset(this.currentPreset);
     logger.info('Switched circuit', { circuitId, lengthMeters: CIRCUITS[circuitId].lengthMeters });
+  }
+
+  public setFocusDriver(driverId: number): void {
+    this.focusDriverId = driverId;
+  }
+
+  public triggerCrashEffect(driverId: number): void {
+    const car = this.circuit.cars.find((c) => c.id === driverId);
+    if (!car) return;
+    if (driverId === this.focusDriverId || this.simulation.drivers.find((d) => d.id === driverId)?.isPlayer) {
+      this.shakeTimer = 0.28;
+    }
+    let spawned = 0;
+    for (let i = 0; i < this.sparkCount && spawned < 12; i++) {
+      if (this.sparkLife[i] <= 0) {
+        this.sparkPos[i].copy(car.mesh.position).setY(car.mesh.position.y + 0.7);
+        this.sparkVel[i].set(
+          (Math.random() - 0.5) * 24,
+          6 + Math.random() * 12,
+          (Math.random() - 0.5) * 24
+        );
+        this.sparkLife[i] = 0.9;
+        spawned++;
+      }
+    }
   }
 
   public setCameraPreset(preset: CameraPreset): void {
     this.currentPreset = preset;
     this.hasFollowPos = false;
+    const targetFov = preset === 'onboard' ? 65 : 48;
+    if (this.camera.fov !== targetFov) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
+    if (preset === 'onboard') {
+      this.isTransitioning = false;
+      return;
+    }
     if (preset === 'follow') {
       const leadCar = this.circuit.cars[0];
       this._camTargetLook.copy(leadCar.mesh.position);
@@ -218,8 +282,12 @@ export class SceneManager {
 
       this.onFrame?.(dt);
       this.updateCars(dt);
+      this.updateCrashSparks(dt);
       this.updateCamera(dt);
       this.renderer.render(this.scene, this.camera);
+      if (this.currentPreset === 'onboard') {
+        this.renderRearMirror3D();
+      }
 
       this.frameCounter++;
       this.fpsAccum += dt;
@@ -281,20 +349,112 @@ export class SceneManager {
       if (driver.pitState !== 'track') {
         pitCurve.getPointAt(Math.min(1, Math.max(0, driver.pitT)), this._pos);
         pitCurve.getTangentAt(Math.min(1, Math.max(0, driver.pitT)), this._tangent).normalize();
-        car.mesh.position.copy(this._pos);
+        car.mesh.position.set(this._pos.x, Math.max(0.2, this._pos.y), this._pos.z);
       } else {
         trackCurve.getPointAt(driver.trackT, this._pos);
         trackCurve.getTangentAt(driver.trackT, this._tangent).normalize();
         this._right.crossVectors(this._tangent, this._up).normalize();
         car.mesh.position.copy(this._pos).addScaledVector(this._right, driver.laneOffset);
+        car.mesh.position.y = Math.max(0.2, car.mesh.position.y);
       }
 
       this._lookTarget.copy(car.mesh.position).sub(this._tangent);
       car.mesh.lookAt(this._lookTarget);
+
+      // Efek roda berputar (spin) & roda depan belok kanan/kiri
+      const spinners = car.mesh.userData.wheelSpinners as THREE.Group[] | undefined;
+      if (spinners) {
+        const spinDelta = (driver.speedKmh / 3.6 / 0.38) * dt;
+        for (const sp of spinners) sp.rotation.x -= spinDelta;
+      }
+      const pivots = car.mesh.userData.frontPivots as THREE.Group[] | undefined;
+      if (pivots) {
+        const isManual = this.simulation.manualDriveEnabled && driver.id === this.simulation.manualDriverId;
+        const targetSteer = isManual ? -this.simulation.manualSteer * 0.42 : 0;
+        for (const pv of pivots) {
+          pv.rotation.y += (targetSteer - pv.rotation.y) * Math.min(1, dt * 14);
+        }
+      }
     }
   }
 
+  private updateCrashSparks(dt: number): void {
+    let dirty = false;
+    for (let i = 0; i < this.sparkCount; i++) {
+      if (this.sparkLife[i] <= 0) continue;
+      this.sparkLife[i] -= dt;
+      this.sparkVel[i].y -= 24 * dt;
+      this.sparkPos[i].addScaledVector(this.sparkVel[i], dt);
+      const scale = Math.max(0.001, this.sparkLife[i] * 1.4);
+      this._sparkDummy.position.copy(this.sparkPos[i]);
+      this._sparkDummy.scale.setScalar(this.sparkLife[i] > 0 ? scale : 0.001);
+      this._sparkDummy.updateMatrix();
+      this.sparkMesh.setMatrixAt(i, this._sparkDummy.matrix);
+      dirty = true;
+    }
+    if (dirty) this.sparkMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private renderRearMirror3D(): void {
+    const car = this.circuit.cars.find((c) => c.id === this.focusDriverId) ?? this.circuit.cars[0];
+    const driver = this.simulation.drivers.find((d) => d.id === car.id);
+    const t = driver?.trackT ?? 0;
+    this.circuit.trackCurve.getTangentAt(t, this._tangent).normalize();
+
+    this.rearCamera.position.set(
+      car.mesh.position.x - this._tangent.x * 1.4,
+      car.mesh.position.y + 1.35,
+      car.mesh.position.z - this._tangent.z * 1.4
+    );
+    this.rearCamera.lookAt(
+      car.mesh.position.x - this._tangent.x * 32,
+      car.mesh.position.y + 0.85,
+      car.mesh.position.z - this._tangent.z * 32
+    );
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const mirrorW = 240;
+    const mirrorH = 72;
+    const mirrorX = Math.round((w - mirrorW) * 0.5);
+    const mirrorY = Math.max(0, h - 66 - mirrorH);
+
+    this.renderer.setScissorTest(true);
+    this.renderer.setScissor(mirrorX, mirrorY, mirrorW, mirrorH);
+    this.renderer.setViewport(mirrorX, mirrorY, mirrorW, mirrorH);
+    this.renderer.clearDepth();
+    this.renderer.render(this.scene, this.rearCamera);
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, w, h);
+  }
+
   private updateCamera(dt: number): void {
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    }
+    const shakeAmt = this.shakeTimer > 0 ? this.shakeTimer * 1.4 : 0;
+    const sx = shakeAmt > 0 ? (Math.random() - 0.5) * shakeAmt : 0;
+    const sy = shakeAmt > 0 ? (Math.random() - 0.5) * shakeAmt : 0;
+
+    if (this.currentPreset === 'onboard') {
+      const car = this.circuit.cars.find((c) => c.id === this.focusDriverId) ?? this.circuit.cars[0];
+      const driver = this.simulation.drivers.find((d) => d.id === car.id);
+      const t = driver?.trackT ?? 0;
+      this.circuit.trackCurve.getTangentAt(t, this._tangent).normalize();
+      this.camera.position.set(
+        car.mesh.position.x - this._tangent.x * 0.85 + sx,
+        car.mesh.position.y + 1.48 + sy,
+        car.mesh.position.z - this._tangent.z * 0.85
+      );
+      this.controls.target.set(
+        car.mesh.position.x + this._tangent.x * 18,
+        car.mesh.position.y + 0.35,
+        car.mesh.position.z + this._tangent.z * 18
+      );
+      this.controls.update();
+      return;
+    }
+
     if (this.currentPreset === 'follow') {
       const leadPos = this.circuit.cars[0].mesh.position;
       if (this.hasFollowPos) {
@@ -326,6 +486,8 @@ export class SceneManager {
     window.removeEventListener('resize', this.handleResize);
     document.removeEventListener('visibilitychange', this.handleVisibility);
     this.controls.dispose();
+    this.sparkMesh.geometry.dispose();
+    (this.sparkMesh.material as THREE.Material).dispose();
     for (const item of this.circuit.disposables) {
       item.dispose();
     }

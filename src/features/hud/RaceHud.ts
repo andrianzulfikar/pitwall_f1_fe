@@ -27,7 +27,15 @@ export class RaceHud {
   private readonly teamCardsRoot: HTMLElement;
   private readonly radioSpeaker: HTMLElement;
   private readonly radioText: HTMLElement;
+  private readonly startOverlay: HTMLElement;
+  private readonly startLabel: HTMLElement;
+  private readonly fiaLightEls: NodeListOf<HTMLElement>;
+  private readonly finishOverlay: HTMLElement;
+  private readonly podiumList: HTMLElement;
+  private readonly rearMirror: HTMLElement;
+  private readonly mirrorTrack: HTMLElement;
   public selectedDriverId = 1;
+  public isOnboardCam = false;
   public onCommand?: (driverId: number, action: 'pace' | 'ers' | 'tyre' | 'box', val?: string) => void;
 
   constructor(sim: RaceSimulation) {
@@ -38,6 +46,13 @@ export class RaceHud {
     this.teamCardsRoot = document.getElementById('teamCards')!;
     this.radioSpeaker = document.getElementById('radioSpeaker')!;
     this.radioText = document.getElementById('radioText')!;
+    this.startOverlay = document.getElementById('startOverlay')!;
+    this.startLabel = document.getElementById('startLabel')!;
+    this.fiaLightEls = document.querySelectorAll<HTMLElement>('#fiaLights .fia-light');
+    this.finishOverlay = document.getElementById('finishOverlay')!;
+    this.podiumList = document.getElementById('podiumList')!;
+    this.rearMirror = document.getElementById('rearMirror')!;
+    this.mirrorTrack = document.getElementById('mirrorTrack')!;
 
     this.bindSpeedControls();
     this.bindTeamActions();
@@ -111,6 +126,64 @@ export class RaceHud {
       this.selectedDriverId = playerDrivers[0].id;
     }
     this.teamCardsRoot.innerHTML = playerDrivers.map((d) => this.renderDriverCard(d)).join('');
+    this.renderRacePhaseOverlays(standings);
+    this.renderRearMirror();
+  }
+
+  private renderRearMirror(): void {
+    if (!this.isOnboardCam) {
+      this.rearMirror.classList.add('hidden');
+      return;
+    }
+    this.rearMirror.classList.remove('hidden');
+    const me = this.sim.drivers.find((d) => d.id === this.selectedDriverId);
+    if (!me) return;
+
+    let closest: DriverState | null = null;
+    let closestDist = 120;
+    for (const d of this.sim.drivers) {
+      if (d.id === me.id || d.pitState !== 'track') continue;
+      let behindT = me.trackT - d.trackT;
+      if (behindT < 0) behindT += 1;
+      const distMeters = behindT * this.sim.circuitLengthMeters;
+      if (distMeters > 0.5 && distMeters < closestDist) {
+        closestDist = distMeters;
+        closest = d;
+      }
+    }
+
+    if (!closest) {
+      this.mirrorTrack.textContent = 'Clear behind (>120m)';
+      this.mirrorTrack.classList.remove('danger');
+    } else {
+      const side = closest.laneOffset < me.laneOffset - 0.6 ? 'Kiri' : closest.laneOffset > me.laneOffset + 0.6 ? 'Kanan' : 'Tengah';
+      this.mirrorTrack.textContent = `${closest.code} · ${Math.round(closestDist)}m (${side})`;
+      this.mirrorTrack.classList.toggle('danger', closestDist < 18);
+    }
+  }
+
+  private renderRacePhaseOverlays(standings: DriverState[]): void {
+    if (this.sim.racePhase === 'countdown' || this.sim.lightsOutTimer > 0) {
+      this.startOverlay.classList.remove('hidden');
+      const isGo = this.sim.racePhase === 'racing';
+      this.fiaLightEls.forEach((el, idx) => {
+        el.classList.toggle('red', !isGo && idx < this.sim.startLights);
+        el.classList.toggle('green', isGo);
+      });
+      this.startLabel.textContent = isGo ? 'LIGHTS OUT! GO!' : `LIGHTS ${this.sim.startLights} / 5`;
+    } else {
+      this.startOverlay.classList.add('hidden');
+    }
+
+    if (this.sim.racePhase === 'finished') {
+      this.finishOverlay.classList.remove('hidden');
+      this.podiumList.innerHTML = standings
+        .slice(0, 3)
+        .map((d, idx) => `<div class="podium-row"><strong>P${idx + 1} · ${d.code}</strong><span>${d.fullName}</span></div>`)
+        .join('');
+    } else {
+      this.finishOverlay.classList.add('hidden');
+    }
   }
 
   public syncSpeedButtons(): void {

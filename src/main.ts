@@ -1,4 +1,5 @@
 import './style.css';
+import { AudioManager } from './core/AudioManager';
 import { CameraPreset, F1_TEAMS, kAppVersionLabel, QualityPreset } from './core/config';
 import { GamepadController } from './core/GamepadController';
 import { installGlobalErrorHandlers, logger } from './core/logger';
@@ -9,7 +10,7 @@ import { RaceHud } from './features/hud/RaceHud';
 import { MultiplayerService } from './services/MultiplayerService';
 
 const SAVE_STORAGE_KEY = 'pitwall_f1_save_v1';
-const CAMERA_ORDER: CameraPreset[] = ['line', 'wide', 'follow', 'pit', 'paddock', 'circuit'];
+const CAMERA_ORDER: CameraPreset[] = ['line', 'wide', 'follow', 'onboard', 'pit', 'paddock', 'circuit'];
 const PACE_ORDER: PaceMode[] = ['save', 'balanced', 'push'];
 const ERS_ORDER: ErsMode[] = ['harvest', 'auto', 'overtake'];
 const TYRE_ORDER: TyreCompound[] = ['S', 'M', 'H', 'I', 'W'];
@@ -29,6 +30,10 @@ const qualitySelect = document.getElementById('qualitySelect') as HTMLSelectElem
 const circuitSelect = document.getElementById('circuitSelect') as HTMLSelectElement;
 const rainBtn = document.getElementById('rainBtn')!;
 const scBtn = document.getElementById('scBtn')!;
+const manualBtn = document.getElementById('manualBtn')!;
+const soundBtn = document.getElementById('soundBtn')!;
+const restartBtn = document.getElementById('restartBtn')!;
+const audio = new AudioManager();
 const touchDriverCode = document.getElementById('touchDriverCode')!;
 const leftPanel = document.querySelector('.left-panel')!;
 const rightPanel = document.querySelector('.right-panel')!;
@@ -40,10 +45,35 @@ let sceneManager: SceneManager;
 let currentCamIndex = 1;
 let lastActiveSpeed = 1;
 const mp = new MultiplayerService();
+const driveInput = {
+  kbLeft: false,
+  kbRight: false,
+  kbGas: false,
+  kbBrake: false,
+  touchLeft: false,
+  touchRight: false,
+  touchGas: false,
+  touchBrake: false,
+  gpSteer: 0,
+  gpGas: 0,
+  gpBrake: 0,
+};
+
+let lastStartLights = 0;
+let lastPhase = 'countdown';
+let lastPitState = 'track';
+let lastErsMode = 'auto';
+let brakeSfxCooldown = 0;
 
 const sim = new RaceSimulation(
   (radioMsg) => hud?.showRadio(radioMsg),
-  (driverId, compound) => sceneManager?.updateCarTyre(driverId, compound)
+  (driverId, compound) => sceneManager?.updateCarTyre(driverId, compound),
+  (driverId) => {
+    sceneManager?.triggerCrashEffect(driverId);
+    if (driverId === hud?.selectedDriverId || sim.drivers.find((d) => d.id === driverId)?.isPlayer) {
+      audio.playSfx('crash_impact', 0.65);
+    }
+  }
 );
 
 function setCameraByPreset(preset: CameraPreset): void {
@@ -51,6 +81,10 @@ function setCameraByPreset(preset: CameraPreset): void {
   document.querySelectorAll('.cam-btn').forEach((b) => {
     b.classList.toggle('active', (b as HTMLButtonElement).dataset.cam === preset);
   });
+  if (hud) {
+    hud.isOnboardCam = preset === 'onboard';
+    hud.render();
+  }
   sceneManager.setCameraPreset(preset);
 }
 
@@ -60,6 +94,7 @@ function switchActiveDriver(dir: -1 | 1): void {
   const nextIdx = (idx + dir + teamDrivers.length) % teamDrivers.length;
   hud.selectedDriverId = teamDrivers[nextIdx].id;
   touchDriverCode.textContent = `#${teamDrivers[nextIdx].carNumber}`;
+  sceneManager.setFocusDriver(hud.selectedDriverId);
   hud.render();
 }
 
@@ -126,6 +161,11 @@ const gamepad = new GamepadController({
   onCameraZoom: (delta) => {
     zoomLabel.textContent = `${sceneManager.adjustZoom(delta)}%`;
   },
+  onManualDrive: (steer, throttle, brake) => {
+    driveInput.gpSteer = steer;
+    driveInput.gpGas = throttle;
+    driveInput.gpBrake = brake;
+  },
 });
 
 sceneManager = new SceneManager(
@@ -137,7 +177,48 @@ sceneManager = new SceneManager(
     drawCallBadge.textContent = `${drawCalls} DC`;
     hud.render();
   },
-  (dt) => gamepad.poll(dt)
+  (dt) => {
+    gamepad.poll(dt);
+    const kbSteer = (driveInput.kbRight || driveInput.touchRight ? 1 : 0) - (driveInput.kbLeft || driveInput.touchLeft ? 1 : 0);
+    const steer = kbSteer !== 0 ? kbSteer : driveInput.gpSteer;
+    const throttle = driveInput.kbGas || driveInput.touchGas ? 1 : driveInput.gpGas;
+    const brake = driveInput.kbBrake || driveInput.touchBrake ? 1 : driveInput.gpBrake;
+    sim.setManualInput(hud.selectedDriverId, steer, throttle, brake);
+
+    // Sinkronisasi Audio SFX & Pitch Mesin dengan state balap
+    if (sim.racePhase === 'countdown' && sim.startLights > lastStartLights) {
+      audio.playSfx('start_beep', 0.45);
+    }
+    lastStartLights = sim.startLights;
+    if (lastPhase === 'countdown' && sim.racePhase === 'racing') {
+      audio.playSfx('lights_out', 0.65);
+    } else if (lastPhase === 'racing' && sim.racePhase === 'finished') {
+      audio.playSfx('checkered_flag', 0.7);
+    }
+    lastPhase = sim.racePhase;
+
+    brakeSfxCooldown = Math.max(0, brakeSfxCooldown - dt);
+    const activeDriver = sim.drivers.find((d) => d.id === hud.selectedDriverId);
+    if (activeDriver) {
+      if (lastPitState === 'track' && activeDriver.pitState !== 'track') {
+        audio.playSfx('pit_stop', 0.6);
+      }
+      lastPitState = activeDriver.pitState;
+
+      if (activeDriver.ersMode === 'overtake' && lastErsMode !== 'overtake') {
+        audio.playSfx('ers_boost', 0.45);
+      }
+      lastErsMode = activeDriver.ersMode;
+
+      if (brake > 0.5 && activeDriver.speedKmh > 90 && brakeSfxCooldown <= 0 && sim.speedMultiplier > 0) {
+        audio.playSfx('brake_screech', 0.35);
+        brakeSfxCooldown = 1.2;
+      }
+
+      audio.updateEngine(activeDriver.speedKmh, sim.racePhase === 'racing' && sim.speedMultiplier > 0);
+    }
+    audio.updateRain(sim.waterPct > 20 && sim.speedMultiplier > 0);
+  }
 );
 
 hud = new RaceHud(sim);
@@ -245,6 +326,29 @@ scBtn.addEventListener('click', () => {
   hud.render();
 });
 
+soundBtn.addEventListener('click', () => {
+  audio.unlock();
+  audio.setEnabled(!audio.enabled);
+  soundBtn.textContent = audio.enabled ? 'Sound: On' : 'Sound: Off';
+  soundBtn.classList.toggle('manual-on', audio.enabled);
+});
+
+window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
+window.addEventListener('keydown', () => audio.unlock(), { once: true });
+
+manualBtn.addEventListener('click', () => {
+  sim.manualDriveEnabled = !sim.manualDriveEnabled;
+  manualBtn.textContent = sim.manualDriveEnabled ? 'Manual: On' : 'Manual: Off';
+  manualBtn.classList.toggle('manual-on', sim.manualDriveEnabled);
+});
+
+const restartRace = () => {
+  sim.reset();
+  hud.render();
+};
+restartBtn.addEventListener('click', restartRace);
+document.getElementById('raceAgainBtn')!.addEventListener('click', restartRace);
+
 // Mobile Touch Controls & Drawers
 document.getElementById('toggleTimingBtn')!.addEventListener('click', () => {
   leftPanel.classList.toggle('drawer-open');
@@ -255,12 +359,27 @@ document.getElementById('toggleTeamBtn')!.addEventListener('click', () => {
 document.getElementById('toggleTouchBtn')!.addEventListener('click', () => {
   document.body.classList.toggle('force-touch');
 });
+async function enterLandscapeFullscreen(): Promise<void> {
+  try {
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen?.();
+    }
+    const orientation = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
+    await orientation?.lock?.('landscape');
+  } catch {
+    // Abaikan jika browser desktop/iOS tidak mendukung orientation.lock
+  }
+}
+
 document.getElementById('fullscreenBtn')!.addEventListener('click', () => {
   if (!document.fullscreenElement) {
-    document.documentElement.requestFullscreen?.().catch(() => {});
+    void enterLandscapeFullscreen();
   } else {
-    document.exitFullscreen?.().catch(() => {});
+    void document.exitFullscreen?.().catch(() => {});
   }
+});
+document.getElementById('lockLandscapeBtn')!.addEventListener('click', () => {
+  void enterLandscapeFullscreen();
 });
 
 document.getElementById('touchDriverBtn')!.addEventListener('click', () => switchActiveDriver(1));
@@ -280,5 +399,55 @@ document.getElementById('touchBoxBtn')!.addEventListener('click', () => {
   sim.toggleBoxRequest(hud.selectedDriverId);
   hud.render();
 });
+
+// Keyboard & Hold-Button Manual Drive (W/S/A/D & Arrow Keys)
+function bindHoldButton(id: string, key: 'touchLeft' | 'touchRight' | 'touchGas' | 'touchBrake'): void {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    driveInput[key] = true;
+  });
+  const release = () => {
+    driveInput[key] = false;
+  };
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointerleave', release);
+  el.addEventListener('pointercancel', release);
+}
+
+bindHoldButton('touchSteerLeftBtn', 'touchLeft');
+bindHoldButton('touchSteerRightBtn', 'touchRight');
+bindHoldButton('touchGasBtn', 'touchGas');
+bindHoldButton('touchBrakeBtn', 'touchBrake');
+
+window.addEventListener('keydown', (e) => {
+  if ((e.target as HTMLElement)?.tagName === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  if (k === 'a' || e.key === 'ArrowLeft') driveInput.kbLeft = true;
+  if (k === 'd' || e.key === 'ArrowRight') driveInput.kbRight = true;
+  if (k === 'w' || e.key === 'ArrowUp') driveInput.kbGas = true;
+  if (k === 's' || e.key === 'ArrowDown') driveInput.kbBrake = true;
+});
+
+window.addEventListener('keyup', (e) => {
+  const k = e.key.toLowerCase();
+  if (k === 'a' || e.key === 'ArrowLeft') driveInput.kbLeft = false;
+  if (k === 'd' || e.key === 'ArrowRight') driveInput.kbRight = false;
+  if (k === 'w' || e.key === 'ArrowUp') driveInput.kbGas = false;
+  if (k === 's' || e.key === 'ArrowDown') driveInput.kbBrake = false;
+});
+
+const topBar = document.querySelector('.top-bar') as HTMLElement;
+topBar.addEventListener(
+  'wheel',
+  (e) => {
+    if (e.deltaY !== 0) {
+      e.preventDefault();
+      topBar.scrollLeft += e.deltaY;
+    }
+  },
+  { passive: false }
+);
 
 logger.info('Pitwall F1 Mobile Touch HUD ready');

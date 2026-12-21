@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { F1_TEAMS, TYRE_COLORS } from '../core/config';
 import { CIRCUITS, CircuitBounds, CircuitId } from './circuits';
-import { buildPitAndPaddockDetails, buildTracksideStructures } from './TracksideBuildings';
+import { buildPitAndPaddockDetails, buildTrackBridges, buildTracksideStructures } from './TracksideBuildings';
 
 export interface CarUnit {
   id: number;
@@ -47,7 +47,8 @@ function createRibbonGeometry(
 
     const leftPt = pt.clone().addScaledVector(right, -halfW);
     const rightPt = pt.clone().addScaledVector(right, halfW);
-    positions.push(leftPt.x, pt.y + yOffset, leftPt.z, rightPt.x, pt.y + yOffset, rightPt.z);
+    const py = Math.max(0.2, pt.y);
+    positions.push(leftPt.x, py + yOffset, leftPt.z, rightPt.x, py + yOffset, rightPt.z);
 
     if (i < segments) {
       const base = i * 2;
@@ -112,28 +113,74 @@ function createLowPolyF1Car(
   rWing.position.set(0, 0.96, 2.35);
   car.add(rWing);
 
-  // Halo + Cockpit
-  const haloGeo = new THREE.BoxGeometry(0.52, 0.28, 0.85);
-  const halo = new THREE.Mesh(haloGeo, darkMat);
-  halo.position.set(0, 0.76, -0.2);
-  car.add(halo);
+  // Halo 3-sisi + Helm Pembalap + Visor + Spion + T-Cam Pod (terlihat real di mode Onboard)
+  const helmetMat = new THREE.MeshLambertMaterial({ color: 0xfacc15, flatShading: true });
+  const helmetGeo = new THREE.SphereGeometry(0.26, 12, 10);
+  const helmet = new THREE.Mesh(helmetGeo, helmetMat);
+  helmet.position.set(0, 0.82, -0.05);
+  car.add(helmet);
 
-  // 4 Wheels
+  const visorGeo = new THREE.BoxGeometry(0.32, 0.12, 0.18);
+  const visor = new THREE.Mesh(visorGeo, darkMat);
+  visor.position.set(0, 0.84, -0.22);
+  car.add(visor);
+
+  const haloTopGeo = new THREE.BoxGeometry(0.72, 0.08, 0.82);
+  const haloTop = new THREE.Mesh(haloTopGeo, darkMat);
+  haloTop.position.set(0, 0.94, -0.32);
+  const haloPillarGeo = new THREE.BoxGeometry(0.08, 0.34, 0.12);
+  const haloPillar = new THREE.Mesh(haloPillarGeo, darkMat);
+  haloPillar.position.set(0, 0.76, -0.72);
+  car.add(haloTop, haloPillar);
+
+  const mirrorGeo = new THREE.BoxGeometry(0.28, 0.14, 0.16);
+  const mirrorGlassGeo = new THREE.PlaneGeometry(0.22, 0.1);
+  const mirrorGlassMat = new THREE.MeshBasicMaterial({ color: 0xbae6fd });
+  const mLeft = new THREE.Mesh(mirrorGeo, bodyMat);
+  mLeft.position.set(-0.7, 0.68, -0.82);
+  const mRight = new THREE.Mesh(mirrorGeo, bodyMat);
+  mRight.position.set(0.7, 0.68, -0.82);
+  const gLeft = new THREE.Mesh(mirrorGlassGeo, mirrorGlassMat);
+  gLeft.position.set(-0.7, 0.68, -0.73);
+  const gRight = new THREE.Mesh(mirrorGlassGeo, mirrorGlassMat);
+  gRight.position.set(0.7, 0.68, -0.73);
+  car.add(mLeft, mRight, gLeft, gRight);
+
+  const tCamGeo = new THREE.BoxGeometry(0.56, 0.08, 0.14);
+  const tCam = new THREE.Mesh(tCamGeo, darkMat);
+  tCam.position.set(0, 1.18, 0.35);
+  car.add(tCam);
+  disposables.push(helmetMat, helmetGeo, visorGeo, haloTopGeo, haloPillarGeo, mirrorGeo, mirrorGlassGeo, mirrorGlassMat, tCamGeo);
+
+  // 4 Wheels (dengan steering pivot depan & velg spoke agar putaran terlihat)
   const wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.38, 10);
   wheelGeo.rotateZ(Math.PI / 2);
-  const wheelOffsets: Array<[number, number, number]> = [
-    [-0.98, 0.38, -1.65],
-    [0.98, 0.38, -1.65],
-    [-1.02, 0.38, 1.62],
-    [1.02, 0.38, 1.62],
+  const spokeGeo = new THREE.BoxGeometry(0.4, 0.56, 0.1);
+  const frontPivots: THREE.Group[] = [];
+  const wheelSpinners: THREE.Group[] = [];
+  const wheelOffsets: Array<[number, number, number, boolean]> = [
+    [-0.98, 0.38, -1.65, true],
+    [0.98, 0.38, -1.65, true],
+    [-1.02, 0.38, 1.62, false],
+    [1.02, 0.38, 1.62, false],
   ];
-  for (const [wx, wy, wz] of wheelOffsets) {
+  for (const [wx, wy, wz, isFront] of wheelOffsets) {
+    const pivot = new THREE.Group();
+    pivot.position.set(wx, wy, wz);
+    const spinner = new THREE.Group();
     const wheel = new THREE.Mesh(wheelGeo, tyreMat);
-    wheel.position.set(wx, wy, wz);
-    car.add(wheel);
+    const spoke = new THREE.Mesh(spokeGeo, darkMat);
+    spinner.add(wheel, spoke);
+    pivot.add(spinner);
+    car.add(pivot);
+    wheelSpinners.push(spinner);
+    if (isFront) frontPivots.push(pivot);
   }
 
-  disposables.push(shadowGeo, chassisGeo, podGeo, fWingGeo, rWingGeo, haloGeo, wheelGeo);
+  disposables.push(shadowGeo, chassisGeo, podGeo, fWingGeo, rWingGeo, wheelGeo, spokeGeo);
+  car.userData.tyreMat = tyreMat;
+  car.userData.frontPivots = frontPivots;
+  car.userData.wheelSpinners = wheelSpinners;
   return car;
 }
 
@@ -202,7 +249,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
     flatShading: true,
   });
   const ground = new THREE.Mesh(groundGeo, groundMat);
-  ground.position.set(bounds.centerX, -0.15, bounds.centerZ);
+  ground.position.set(bounds.centerX, -0.6, bounds.centerZ);
   group.add(ground);
   disposables.push(groundGeo, groundMat);
 
@@ -211,7 +258,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
     waterGeo.rotateX(-Math.PI / 2);
     const waterMat = new THREE.MeshLambertMaterial({ color: 0x0284c7, flatShading: true });
     const water = new THREE.Mesh(waterGeo, waterMat);
-    water.position.set(bounds.maxX + 980, -0.22, bounds.centerZ);
+    water.position.set(bounds.maxX + 980, -0.8, bounds.centerZ);
     group.add(water);
     disposables.push(waterGeo, waterMat);
   }
@@ -276,6 +323,64 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
   group.add(gantry);
   disposables.push(gantryMat, pillarGeo, beamGeo, lightGeo, lightMat);
 
+  // Garis Start/Finish kotak-kotak putih-hitam
+  const sfMatW = new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
+  const sfMatB = new THREE.MeshBasicMaterial({ color: 0x0f172a, side: THREE.DoubleSide });
+  const sqGeo = new THREE.PlaneGeometry(1.1, data.trackWidth / 8);
+  sqGeo.rotateX(-Math.PI / 2);
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < 8; col++) {
+      const sq = new THREE.Mesh(sqGeo, (row + col) % 2 === 0 ? sfMatW : sfMatB);
+      sq.position.set(7.4 + row * 1.1, 0.26, 20 - data.trackWidth * 0.5 + (col + 0.5) * (data.trackWidth / 8));
+      group.add(sq);
+    }
+  }
+  disposables.push(sfMatW, sfMatB, sqGeo);
+
+  // 20 Kotak Grid Start F1 (bentuk U putih, sejajar 1:1 dengan posisi start mobil)
+  const gridUp = new THREE.Vector3(0, 1, 0);
+  const gridSpacingT = 8 / data.lengthMeters;
+  const gridFrontGeo = new THREE.PlaneGeometry(2.4, 0.28);
+  gridFrontGeo.rotateX(-Math.PI / 2);
+  const gridSideGeo = new THREE.PlaneGeometry(0.22, 2.8);
+  gridSideGeo.rotateX(-Math.PI / 2);
+  const gridMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
+  const gridFronts = new THREE.InstancedMesh(gridFrontGeo, gridMat, 20);
+  const gridSides = new THREE.InstancedMesh(gridSideGeo, gridMat, 40);
+  const gDummy = new THREE.Object3D();
+
+  for (let gi = 0; gi < 20; gi++) {
+    const gt = (0.996 - gi * gridSpacingT + 1) % 1;
+    const pt = trackCurve.getPointAt(gt);
+    const tangent = trackCurve.getTangentAt(gt).normalize();
+    const right = new THREE.Vector3().crossVectors(tangent, gridUp).normalize();
+    const lane = (gi % 2 === 0 ? -1 : 1) * 2.2;
+    const py = Math.max(0.2, pt.y) + 0.045;
+    const cx = pt.x + right.x * lane;
+    const cz = pt.z + right.z * lane;
+
+    // Garis depan kotak grid (tepat di depan hidung mobil)
+    gDummy.position.set(cx + tangent.x * 2.75, py, cz + tangent.z * 2.75);
+    gDummy.lookAt(cx + tangent.x * 10, py, cz + tangent.z * 10);
+    gDummy.updateMatrix();
+    gridFronts.setMatrixAt(gi, gDummy.matrix);
+
+    // 2 garis samping kotak grid
+    for (let s = 0; s < 2; s++) {
+      const sideSign = s === 0 ? -1 : 1;
+      const sx = cx + tangent.x * 1.4 + right.x * sideSign * 1.15;
+      const sz = cz + tangent.z * 1.4 + right.z * sideSign * 1.15;
+      gDummy.position.set(sx, py, sz);
+      gDummy.lookAt(sx + tangent.x * 10, py, sz + tangent.z * 10);
+      gDummy.updateMatrix();
+      gridSides.setMatrixAt(gi * 2 + s, gDummy.matrix);
+    }
+  }
+  gridFronts.instanceMatrix.needsUpdate = true;
+  gridSides.instanceMatrix.needsUpdate = true;
+  group.add(gridFronts, gridSides);
+  disposables.push(gridFrontGeo, gridSideGeo, gridMat);
+
   // 4. 10 Team Garages (atap berwarna per tim) + Pit Wall
   const garageBodyGeo = new THREE.BoxGeometry(8.5, 3.8, 7.2);
   const garageRoofGeo = new THREE.BoxGeometry(9.0, 0.5, 7.6);
@@ -324,9 +429,10 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
   group.add(stand);
   disposables.push(standGeo, standMat);
 
-  // 6a. Detail Bangunan Pit, Paddock, & Bangunan Sepanjang Lintasan
+  // 6a. Detail Bangunan Pit, Paddock, Bangunan Lintasan, & Jembatan Overpass
   buildPitAndPaddockDetails(group, disposables);
   buildTracksideStructures(group, trackCurve, data, bounds, disposables);
+  buildTrackBridges(group, trackCurve, data, disposables);
 
   // 7. Instanced Trees (1 draw call, sebaran 1:1 di sekitar sirkuit bebas overlap)
   const treeSamplePts = [...samplePts, ...pitCurve.getPoints(40)];
@@ -375,8 +481,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
     const team = F1_TEAMS[teamIdx];
     const tyreColor = TYRE_COLORS[tyreKeys[i % 3]];
     const carMesh = createLowPolyF1Car(team.color, tyreColor, disposables);
-    const wheelMesh = carMesh.children[carMesh.children.length - 1] as THREE.Mesh;
-    wheelMats.push(wheelMesh.material as THREE.MeshLambertMaterial);
+    wheelMats.push(carMesh.userData.tyreMat as THREE.MeshLambertMaterial);
     group.add(carMesh);
 
     cars.push({
