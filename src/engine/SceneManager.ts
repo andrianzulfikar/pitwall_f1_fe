@@ -466,6 +466,57 @@ export class SceneManager {
         car.mesh.rotateZ(driver.damagePullDir * 0.14);
       }
 
+      // Lampu merah belakang berkedip saat rusak / integrity mewajibkan masuk pit
+      const rearWarnLight = car.mesh.userData.rearWarnLight as THREE.Mesh | undefined;
+      if (rearWarnLight) {
+        const needsPit =
+          (driver.bodyDamage * 0.7 + (driver.detachedWheel !== 'none' ? 0.35 : 0)) >= 0.45 ||
+          driver.detachedWheel !== 'none';
+        rearWarnLight.visible = needsPit && Math.floor(performance.now() / 160) % 2 === 0;
+      }
+
+      // Label nama 3 huruf di belakang mobil khusus USER ONLINE lain (membedakan dari AI)
+      let peerTag = car.mesh.userData.peerTag as THREE.Sprite | undefined;
+      if (driver.isRemotePeer) {
+        const label = driver.code.slice(0, 3).toUpperCase() || 'PLR';
+        if (!peerTag || car.mesh.userData.peerTagText !== label) {
+          if (peerTag) {
+            (peerTag.material as THREE.SpriteMaterial).map?.dispose();
+            peerTag.material.dispose();
+            car.mesh.remove(peerTag);
+          }
+          const c = document.createElement('canvas');
+          c.width = 128;
+          c.height = 48;
+          const ctx = c.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#d97706';
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.roundRect(6, 6, 116, 36, 10);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 26px system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(label, 64, 25);
+          }
+          const tex = new THREE.CanvasTexture(c);
+          const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+          peerTag = new THREE.Sprite(mat);
+          peerTag.position.set(0, 1.58, 2.2);
+          peerTag.scale.set(2.4, 0.9, 1);
+          car.mesh.add(peerTag);
+          car.mesh.userData.peerTag = peerTag;
+          car.mesh.userData.peerTagText = label;
+        }
+        peerTag.visible = true;
+      } else if (peerTag) {
+        peerTag.visible = false;
+      }
+
       // Efek roda berputar (spin) & roda depan belok kanan/kiri (+ animasi ganti ban di pit)
       const spinners = car.mesh.userData.wheelSpinners as THREE.Group[] | undefined;
       if (spinners) {

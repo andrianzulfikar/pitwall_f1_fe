@@ -181,11 +181,20 @@ function createLowPolyF1Car(
     if (isFront) frontPivots.push(pivot);
   }
 
-  disposables.push(shadowGeo, chassisGeo, podGeo, fWingGeo, rWingGeo, wheelGeo, spokeGeo);
+  // Lampu belakang F1 merah berkedip saat mobil rusak / butuh masuk pit
+  const warnGeo = new THREE.BoxGeometry(0.24, 0.28, 0.16);
+  const warnMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
+  const rearWarnLight = new THREE.Mesh(warnGeo, warnMat);
+  rearWarnLight.position.set(0, 0.56, 2.58);
+  rearWarnLight.visible = false;
+  car.add(rearWarnLight);
+
+  disposables.push(shadowGeo, chassisGeo, podGeo, fWingGeo, rWingGeo, wheelGeo, spokeGeo, warnGeo, warnMat);
   car.userData.tyreMat = tyreMat;
   car.userData.frontPivots = frontPivots;
   car.userData.wheelSpinners = wheelSpinners;
   car.userData.wheelsByKey = wheelsByKey;
+  car.userData.rearWarnLight = rearWarnLight;
   return car;
 }
 
@@ -344,7 +353,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
 
   // 20 Kotak Grid Start F1 (bentuk U putih, sejajar 1:1 dengan posisi start mobil)
   const gridUp = new THREE.Vector3(0, 1, 0);
-  const gridSpacingT = 8 / data.lengthMeters;
+  const gridSpacingT = 16 / data.lengthMeters;
   const gridFrontGeo = new THREE.PlaneGeometry(2.4, 0.28);
   gridFrontGeo.rotateX(-Math.PI / 2);
   const gridSideGeo = new THREE.PlaneGeometry(0.22, 2.8);
@@ -359,7 +368,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
     const pt = trackCurve.getPointAt(gt);
     const tangent = trackCurve.getTangentAt(gt).normalize();
     const right = new THREE.Vector3().crossVectors(tangent, gridUp).normalize();
-    const lane = (gi % 2 === 0 ? -1 : 1) * 2.2;
+    const lane = (gi % 2 === 0 ? -1 : 1) * 4.2;
     const py = Math.max(0.2, pt.y) + 0.045;
     const cx = pt.x + right.x * lane;
     const cz = pt.z + right.z * lane;

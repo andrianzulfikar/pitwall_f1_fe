@@ -153,12 +153,12 @@ export class RaceSimulation {
     const d = this.drivers.find((x) => x.id === driverId);
     if (!d) return;
     const gridIndex = 18 - (Math.abs(slotOffset) % 8);
-    const gridSpacingT = 10 / this.circuitLengthMeters;
+    const gridSpacingT = 16 / this.circuitLengthMeters;
     const startT = (0.996 - gridIndex * gridSpacingT + 1) % 1;
     d.trackT = startT;
     d.targetTrackT = startT;
     d.totalProgress = startT - 1;
-    d.laneOffset = (gridIndex % 2 === 0 ? -1 : 1) * 3.4;
+    d.laneOffset = (gridIndex % 2 === 0 ? -1 : 1) * 4.2;
     d.speedKmh = 0;
     d.lateralVelocity = 0;
     d.spinAngle = 0;
@@ -217,7 +217,7 @@ export class RaceSimulation {
 
       // Tempatkan 20 mobil di kotak grid start (jarak 8m antar slot)
       const gridIndex = isPlayer ? 18 + slot : i < 2 ? 16 + slot : i - 2;
-      const gridSpacingT = 8 / this.circuitLengthMeters;
+      const gridSpacingT = 16 / this.circuitLengthMeters;
       const startT = (0.996 - gridIndex * gridSpacingT + 1) % 1;
 
       this.drivers.push({
@@ -246,7 +246,7 @@ export class RaceSimulation {
         pitTimer: 0,
         boxRequested: false,
         nextTyre: 'H',
-        laneOffset: (gridIndex % 2 === 0 ? -1 : 1) * 2.2,
+        laneOffset: (gridIndex % 2 === 0 ? -1 : 1) * 4.2,
         lateralVelocity: 0,
         spinAngle: 0,
         spinVelocity: 0,
