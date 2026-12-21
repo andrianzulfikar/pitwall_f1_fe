@@ -366,7 +366,16 @@ body.force-touch .touch-controls {
 .podium-row { display: flex; justify-content: space-between; background: #0f172a; padding: 6px 10px; border-radius: 8px; }
 
 @media (pointer: coarse), (max-width: 900px) {
-  .touch-controls { display: flex; }
+  .touch-controls {
+    display: flex;
+    bottom: 8px;
+  }
+  .touch-btn {
+    min-width: 44px;
+    min-height: 46px;
+    padding: 4px 7px;
+    font-size: 11px;
+  }
   .left-panel, .right-panel {
     width: 230px;
     display: none;
@@ -374,8 +383,20 @@ body.force-touch .touch-controls {
   .left-panel.drawer-open, .right-panel.drawer-open {
     display: flex;
   }
-  .bottom-dock { max-width: calc(100vw - 24px); }
+  .bottom-dock {
+    bottom: 66px;
+    max-width: calc(100vw - 24px);
+  }
+  .speed-bar {
+    padding: 3px 6px;
+    gap: 3px;
+  }
+  .speed-btn {
+    padding: 3px 6px;
+    font-size: 10px;
+  }
   .radio-banner { display: none; }
+  #gearBadge { display: none; }
 }
 
 /* Online Lobby Overlay & Incoming Invite Toast */
