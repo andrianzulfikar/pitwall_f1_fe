@@ -565,28 +565,20 @@ export class RaceSimulation {
           d.spinVelocity += Math.sin(performance.now() * 0.022) * 0.9 * dt;
         }
       }
-      // True manual heading (tanpa auto-steer tikungan):
-      // Jika tidak belok saat masuk tikungan, jalan berputar di bawah mobil sehingga mobil meluncur lurus keluar
-      const speedMsNow = speedKmh / 3.6;
-      if (this.manualSteer !== 0) {
-        d.headingOffset = Math.max(-0.68, Math.min(0.68, d.headingOffset - this.manualSteer * 1.65 * dt));
-      } else {
-        d.headingOffset *= Math.exp(-2.2 * dt);
-        if (Math.abs(d.headingOffset) < 0.005) d.headingOffset = 0;
-      }
+      // Handling responsif & stabil dengan dorongan tikungan terukur + rotasi hidung visual
+      const steerSpeed = 14.0 * Math.max(0.7, 1 - Math.max(0, speedKmh - 200) / 700);
+      d.laneOffset += this.manualSteer * steerSpeed * dt;
 
-      if (this.trackCurvatures.length > 0 && speedKmh > 25) {
+      if (this.trackCurvatures.length > 0 && speedKmh > 70) {
         const cIdx = Math.floor((((d.trackT % 1) + 1) % 1) * this.trackCurvatures.length) % this.trackCurvatures.length;
         const curvature = this.trackCurvatures[cIdx];
-        if (Math.abs(curvature) > 0.025) {
-          d.headingOffset = Math.max(
-            -0.78,
-            Math.min(0.78, d.headingOffset + curvature * (speedMsNow / 35) * 0.55 * dt)
-          );
+        if (Math.abs(curvature) > 0.05) {
+          d.laneOffset += Math.max(-4.5, Math.min(4.5, curvature * (speedKmh / 110) * 3.2)) * dt;
         }
       }
 
-      d.laneOffset += -Math.sin(d.headingOffset) * speedMsNow * 0.65 * dt;
+      const targetHeading = -this.manualSteer * 0.16;
+      d.headingOffset += (targetHeading - d.headingOffset) * Math.min(1, dt * 10);
 
       if (this.manualBrake > 0) {
         speedKmh = Math.max(0, speedKmh - 245 * this.manualBrake * dt);

@@ -115,7 +115,7 @@ export class SceneManager {
     this.setupLights();
     this.circuit = buildCircuit(this.currentCircuitId, QUALITY_PRESETS[initialQuality].treeCount);
     this.simulation.trackHalfWidth = CIRCUITS[this.currentCircuitId].trackWidth * 0.5;
-    this.simulation.worldTrackLengthMeters = Math.max(400, this.circuit.trackCurve.getLength());
+    this.simulation.worldTrackLengthMeters = Math.max(350, this.circuit.trackCurve.getLength() * 0.65);
     this.scene.add(this.circuit.group);
 
     // Setup pooled crash sparks
@@ -210,7 +210,7 @@ export class SceneManager {
     this.simulation.totalLaps = CIRCUITS[circuitId].totalLaps ?? 53;
     this.simulation.circuitLengthMeters = CIRCUITS[circuitId].lengthMeters;
     this.simulation.trackHalfWidth = CIRCUITS[circuitId].trackWidth * 0.5;
-    this.simulation.worldTrackLengthMeters = Math.max(400, this.circuit.trackCurve.getLength());
+    this.simulation.worldTrackLengthMeters = Math.max(350, this.circuit.trackCurve.getLength() * 0.65);
     this.simulation.setTrackCurvature(this.computeTrackCurvature());
     this.simulation.reset();
     this.setCameraPreset(this.currentPreset);
@@ -679,15 +679,17 @@ export class SceneManager {
         this.camera.updateProjectionMatrix();
       }
       this.circuit.trackCurve.getTangentAt(t, this._tangent).normalize();
+      this._right.crossVectors(this._tangent, this._up).normalize();
+      const steerLook = this.simulation.manualDriveEnabled ? this.simulation.manualSteer * 2.2 : 0;
       this.camera.position.set(
         car.mesh.position.x - this._tangent.x * 0.85 + sx,
         car.mesh.position.y + 1.48 + sy,
         car.mesh.position.z - this._tangent.z * 0.85
       );
       this.controls.target.set(
-        car.mesh.position.x + this._tangent.x * 18,
+        car.mesh.position.x + this._tangent.x * 18 + this._right.x * steerLook,
         car.mesh.position.y + 0.35,
-        car.mesh.position.z + this._tangent.z * 18
+        car.mesh.position.z + this._tangent.z * 18 + this._right.z * steerLook
       );
       this.controls.update();
       return;

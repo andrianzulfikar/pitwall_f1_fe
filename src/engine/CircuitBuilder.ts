@@ -35,6 +35,7 @@ function createRibbonGeometry(
   yOffset: number
 ): THREE.BufferGeometry {
   const positions: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
   const halfW = width * 0.5;
   const up = new THREE.Vector3(0, 1, 0);
@@ -49,6 +50,7 @@ function createRibbonGeometry(
     const rightPt = pt.clone().addScaledVector(right, halfW);
     const py = Math.max(0.2, pt.y);
     positions.push(leftPt.x, py + yOffset, leftPt.z, rightPt.x, py + yOffset, rightPt.z);
+    uvs.push(0, t, 1, t);
 
     if (i < segments) {
       const base = i * 2;
@@ -58,9 +60,59 @@ function createRibbonGeometry(
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
+}
+
+function createRoadSpeedTexture(repeatY: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#252b36';
+    ctx.fillRect(0, 0, 256, 256);
+    // Asphalt speckle noise for strong high-speed optical flow
+    for (let i = 0; i < 600; i++) {
+      const x = (i * 73) % 256;
+      const y = (i * 139) % 256;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.16)';
+      ctx.fillRect(x, y, 3, 6);
+    }
+    // Crisp white edge lines
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.8)';
+    ctx.fillRect(6, 0, 6, 256);
+    ctx.fillRect(244, 0, 6, 256);
+    // Dashed center stripes
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
+    ctx.fillRect(125, 24, 6, 92);
+    ctx.fillRect(125, 152, 6, 92);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, repeatY);
+  return tex;
+}
+
+function createKerbStripeTexture(kerbHex: number, repeatY: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = `#${kerbHex.toString(16).padStart(6, '0')}`;
+    ctx.fillRect(0, 0, 64, 32);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 32, 64, 32);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, repeatY);
+  return tex;
 }
 
 /**
@@ -277,20 +329,23 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
     disposables.push(waterGeo, waterMat);
   }
 
-  // 2. Main Track & Pit Spline (600 segmen agar halus di skala 7 km)
+  // 2. Main Track & Pit Spline (600 segmen + tekstur aspal/kerb berulang untuk sensasi kecepatan)
+  const repeatY = Math.max(80, Math.round(trackCurve.getLength() / 18));
+  const kerbTex = createKerbStripeTexture(data.kerbColor ?? 0xd93829, repeatY * 2);
   const kerbGeo = createRibbonGeometry(trackCurve, 600, data.trackWidth + 2.6, 0.01);
   const kerbMat = new THREE.MeshLambertMaterial({
-    color: data.kerbColor ?? 0xd93829,
+    map: kerbTex,
     flatShading: true,
     side: THREE.DoubleSide,
   });
   group.add(new THREE.Mesh(kerbGeo, kerbMat));
-  disposables.push(kerbGeo, kerbMat);
+  disposables.push(kerbGeo, kerbMat, kerbTex);
 
+  const roadTex = createRoadSpeedTexture(repeatY);
   const asphaltGeo = createRibbonGeometry(trackCurve, 600, data.trackWidth, 0.025);
-  const asphaltMat = new THREE.MeshLambertMaterial({ color: 0x2b3240, flatShading: true, side: THREE.DoubleSide });
+  const asphaltMat = new THREE.MeshLambertMaterial({ map: roadTex, flatShading: true, side: THREE.DoubleSide });
   group.add(new THREE.Mesh(asphaltGeo, asphaltMat));
-  disposables.push(asphaltGeo, asphaltMat);
+  disposables.push(asphaltGeo, asphaltMat, roadTex);
 
   const racingLineGeo = createRibbonGeometry(trackCurve, 600, 0.45, 0.035);
   const racingLineMat = new THREE.MeshBasicMaterial({
