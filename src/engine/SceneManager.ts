@@ -360,6 +360,9 @@ export class SceneManager {
 
       this._lookTarget.copy(car.mesh.position).sub(this._tangent);
       car.mesh.lookAt(this._lookTarget);
+      if (Math.abs(driver.spinAngle) > 0.001) {
+        car.mesh.rotateY(driver.spinAngle);
+      }
 
       // Efek roda berputar (spin) & roda depan belok kanan/kiri
       const spinners = car.mesh.userData.wheelSpinners as THREE.Group[] | undefined;

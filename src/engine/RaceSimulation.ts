@@ -33,6 +33,9 @@ export interface DriverState {
   boxRequested: boolean;
   nextTyre: TyreCompound;
   laneOffset: number;
+  lateralVelocity: number;
+  spinAngle: number;
+  spinVelocity: number;
 }
 
 export interface RadioMessage {
@@ -197,6 +200,9 @@ export class RaceSimulation {
         boxRequested: false,
         nextTyre: 'H',
         laneOffset: (gridIndex % 2 === 0 ? -1 : 1) * 2.2,
+        lateralVelocity: 0,
+        spinAngle: 0,
+        spinVelocity: 0,
       });
     }
   }
@@ -344,23 +350,34 @@ export class RaceSimulation {
         const lateral = Math.abs(a.laneOffset - b.laneOffset);
 
         if (distMeters < 5.8 && lateral < 2.2) {
-          this.crashCooldown.set(a.id, 3.0);
-          this.crashCooldown.set(b.id, 3.0);
+          this.crashCooldown.set(a.id, 0.7);
+          this.crashCooldown.set(b.id, 0.7);
+
+          const relSpeed = Math.abs(a.speedKmh - b.speedKmh);
+          const pushDir = a.laneOffset >= b.laneOffset ? 1 : -1;
+          const latImpulse = Math.min(11, 4.2 + relSpeed * 0.045);
+          const spinImpulse = Math.min(5.5, 1.8 + relSpeed * 0.028);
+
           if (lateral < 1.4) {
-            // Rear-end collision: mobil belakang melambat tajam, mobil depan terdorong
+            // Rear-end collision: transfer momentum longitudinal halus
             const aAhead = a.totalProgress >= b.totalProgress;
             const front = aAhead ? a : b;
             const rear = aAhead ? b : a;
-            rear.speedKmh = Math.max(40, Math.round(rear.speedKmh * 0.45));
-            front.speedKmh = Math.min(345, front.speedKmh + 8);
+            front.speedKmh = Math.min(345, front.speedKmh + Math.max(8, relSpeed * 0.35));
+            rear.speedKmh = Math.max(35, rear.speedKmh - Math.max(25, relSpeed * 0.65));
           } else {
-            // Side-by-side collision: pantulan lateral + drop kecepatan
-            a.speedKmh = Math.max(55, Math.round(a.speedKmh * 0.55));
-            b.speedKmh = Math.max(55, Math.round(b.speedKmh * 0.55));
+            // Side-by-side contact: drop kecepatan proporsional
+            const scrub = Math.min(45, 12 + relSpeed * 0.25);
+            a.speedKmh = Math.max(45, a.speedKmh - scrub);
+            b.speedKmh = Math.max(45, b.speedKmh - scrub);
           }
-          const pushDir = a.laneOffset >= b.laneOffset ? 1 : -1;
-          a.laneOffset = Math.max(-this.trackHalfWidth + 1, Math.min(this.trackHalfWidth - 1, a.laneOffset + pushDir * 1.1));
-          b.laneOffset = Math.max(-this.trackHalfWidth + 1, Math.min(this.trackHalfWidth - 1, b.laneOffset - pushDir * 1.1));
+
+          // Pantulan lateral & spin/fishtail berbasis kecepatan (bukan teleport kaku)
+          a.lateralVelocity += pushDir * latImpulse;
+          b.lateralVelocity -= pushDir * latImpulse;
+          a.spinVelocity += pushDir * spinImpulse;
+          b.spinVelocity -= pushDir * spinImpulse;
+
           this.onCollision?.(a.id);
           this.onCollision?.(b.id);
           if (a.isPlayer || b.isPlayer) {
@@ -427,21 +444,42 @@ export class RaceSimulation {
         speedKmh = Math.max(0, speedKmh - 48 * dt);
       }
 
-      // Tabrakan dinding / barrier sisi trek + penalti off-track kerb
-      const wallLimit = this.trackHalfWidth - 0.85;
-      if (Math.abs(d.laneOffset) >= wallLimit) {
-        d.laneOffset = Math.sign(d.laneOffset) * (this.trackHalfWidth - 1.35);
-        speedKmh = Math.max(35, speedKmh * 0.45);
-        if (!this.crashCooldown.has(d.id)) {
-          this.crashCooldown.set(d.id, 2.5);
-          this.onCollision?.(d.id);
-          this.emitRadio(d.lap, `WALL IMPACT! ${d.code} hit the barrier!`);
+      // Area pinggir trek / rumput: tanpa efek tabrakan dinding, batas lebar lembut
+      const grassLimit = this.trackHalfWidth + 6.5;
+      if (Math.abs(d.laneOffset) > grassLimit) {
+        d.laneOffset = Math.sign(d.laneOffset) * grassLimit;
+      }
+      // Di rumput (di luar tepi aspal): kecepatan maksimal jauh berkurang (maks 95 km/h)
+      const isOnGrass = Math.abs(d.laneOffset) > this.trackHalfWidth - 0.5;
+      if (isOnGrass) {
+        const grassMaxKmh = 95;
+        if (speedKmh > grassMaxKmh) {
+          speedKmh = Math.max(grassMaxKmh, speedKmh - 140 * dt);
         }
-      } else if (Math.abs(d.laneOffset) > this.trackHalfWidth - 1.8) {
-        speedKmh *= 0.96;
       }
     } else {
       speedKmh = speedKmh + (targetAiSpeed - speedKmh) * Math.min(1, dt * 3.5);
+    }
+
+    // Integrasi pantulan lateral & yaw/fishtail (spring-return counter-steer)
+    if (Math.abs(d.lateralVelocity) > 0.02) {
+      d.laneOffset += d.lateralVelocity * dt;
+      d.lateralVelocity *= Math.exp(-5.2 * dt);
+      if (Math.abs(d.lateralVelocity) < 0.02) d.lateralVelocity = 0;
+    }
+    if (Math.abs(d.spinAngle) > 0.002 || Math.abs(d.spinVelocity) > 0.002) {
+      d.spinVelocity += (-d.spinAngle * 14 - d.spinVelocity * 4.8) * dt;
+      d.spinAngle = Math.max(-1.15, Math.min(1.15, d.spinAngle + d.spinVelocity * dt));
+      if (Math.abs(d.spinAngle) < 0.002 && Math.abs(d.spinVelocity) < 0.002) {
+        d.spinAngle = 0;
+        d.spinVelocity = 0;
+      }
+    }
+    const outerLimit = this.trackHalfWidth + 6.5;
+    if (Math.abs(d.laneOffset) > outerLimit) {
+      const sign = Math.sign(d.laneOffset);
+      d.laneOffset = sign * outerLimit;
+      if (d.lateralVelocity * sign > 0) d.lateralVelocity = 0;
     }
 
     const speedMs = speedKmh / 3.6;

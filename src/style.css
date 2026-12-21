@@ -356,3 +356,152 @@ body.force-touch .touch-controls {
   .bottom-dock { max-width: calc(100vw - 24px); }
   .radio-banner { display: none; }
 }
+
+/* Online Lobby Overlay & Incoming Invite Toast */
+.lobby-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(6, 10, 20, 0.8);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 55;
+}
+.lobby-overlay.hidden, .invite-toast.hidden { display: none; }
+.lobby-card {
+  width: min(820px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #0f172a;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 16px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+}
+.lobby-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.lobby-header h2 { font-size: 18px; margin: 0 0 4px; color: #f8fafc; }
+.lobby-header-actions { display: flex; gap: 8px; }
+.lobby-status { font-size: 11px; font-weight: 700; color: #f87171; }
+.lobby-status.is-online { color: #10b981; }
+.lobby-feedback {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+  font-size: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.lobby-profile-bar, .lobby-create-row, .lobby-code-row, .lobby-host-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lobby-profile-bar label { font-size: 12px; color: #94a3b8; }
+.lobby-card input, .lobby-card select {
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+.lobby-card button, .invite-toast button {
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.lobby-card button:hover, .invite-toast button:hover { background: #334155; }
+.lobby-card button.btn-primary, .invite-toast button.btn-primary {
+  background: #0284c7;
+  border-color: #38bdf8;
+}
+.lobby-card button.btn-invite {
+  background: #059669;
+  border-color: #34d399;
+}
+.lobby-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 16px;
+}
+.lobby-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lobby-section h3 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+  margin: 4px 0 0;
+}
+.lobby-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.lobby-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #131c31;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+.lobby-row-title { font-size: 13px; font-weight: 700; color: #f8fafc; }
+.lobby-row-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+.lobby-row-actions { display: flex; gap: 6px; }
+.lobby-empty { font-size: 12px; color: #64748b; padding: 10px; background: #131c31; border-radius: 8px; }
+.lobby-you { font-size: 10px; background: #334155; color: #e2e8f0; padding: 1px 6px; border-radius: 4px; margin-left: 4px; }
+.invite-code {
+  display: inline-block;
+  font-family: monospace;
+  font-size: 11px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+  padding: 1px 6px;
+  border-radius: 4px;
+  margin-left: 4px;
+}
+.invite-toast {
+  position: fixed;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #0f172a;
+  border: 1px solid #34d399;
+  border-radius: 12px;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  z-index: 65;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+}
+.invite-toast-text { font-size: 12.5px; color: #f8fafc; }
+.invite-toast-actions { display: flex; gap: 6px; }
+@media (max-width: 720px) {
+  .lobby-grid { grid-template-columns: 1fr; }
+  .invite-toast { flex-direction: column; align-items: stretch; width: calc(100vw - 24px); }
+}

@@ -11,6 +11,39 @@ export interface OnlineStatus {
   spectators: number;
 }
 
+export interface LobbyUser {
+  sessionId: string;
+  name: string;
+  status: 'idle' | 'in_room';
+  roomCode: string;
+  roomId: string;
+  circuitId: string;
+}
+
+export interface LobbyRoomInfo {
+  roomCode: string;
+  roomId: string;
+  hostSessionId: string;
+  hostName: string;
+  circuitId: string;
+  players: number;
+  maxPlayers: number;
+}
+
+export interface LobbyInvite {
+  fromSessionId: string;
+  fromName: string;
+  roomCode: string;
+  roomId: string;
+  circuitId: string;
+}
+
+export interface ConnectRoomOptions {
+  roomId?: string;
+  circuitId?: string;
+  createNew?: boolean;
+}
+
 interface RemoteCarData {
   id: number;
   teamIndex: number;
@@ -38,8 +71,11 @@ export class MultiplayerService {
   private readonly wsUrl: string;
   private client: Client;
   private room: Room | null = null;
+  private lobbyRoom: Room | null = null;
   public role: OnlineRole = 'offline';
   public teamIndex = -1;
+  public currentRoomId = '';
+  public currentRoomCode = '';
 
   constructor() {
     this.wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:2567';
@@ -50,15 +86,80 @@ export class MultiplayerService {
     return this.room !== null;
   }
 
+  public isLobbyConnected(): boolean {
+    return this.lobbyRoom !== null;
+  }
+
+  public getLobbySessionId(): string {
+    return this.lobbyRoom?.sessionId ?? '';
+  }
+
+  public async connectLobby(
+    playerName: string,
+    callbacks: {
+      onState: (users: LobbyUser[], rooms: LobbyRoomInfo[]) => void;
+      onInvite: (invite: LobbyInvite) => void;
+      onError?: (message: string) => void;
+      onDisconnect?: () => void;
+    }
+  ): Promise<void> {
+    if (this.lobbyRoom) return;
+    const lobby = await this.client.joinOrCreate('pitwall_lobby', { name: playerName });
+    this.lobbyRoom = lobby;
+
+    lobby.onMessage('lobby_state', (data: { users?: LobbyUser[]; rooms?: LobbyRoomInfo[] }) => {
+      callbacks.onState(data.users ?? [], data.rooms ?? []);
+    });
+    lobby.onMessage('invite_received', (invite: LobbyInvite) => {
+      callbacks.onInvite(invite);
+    });
+    lobby.onMessage('lobby_error', (err: { message?: string }) => {
+      callbacks.onError?.(err?.message ?? 'Terjadi kesalahan di lobi.');
+    });
+    lobby.onLeave(() => {
+      this.lobbyRoom = null;
+      callbacks.onDisconnect?.();
+    });
+  }
+
+  public updateLobbyName(name: string): void {
+    this.lobbyRoom?.send('set_profile', { name });
+  }
+
+  public registerHostedRoom(roomCode: string, roomId: string, circuitId: string, players = 1): void {
+    this.currentRoomCode = roomCode;
+    this.currentRoomId = roomId;
+    this.lobbyRoom?.send('register_room', { roomCode, roomId, circuitId, players });
+  }
+
+  public sendInvite(targetSessionId: string, roomCode: string, roomId: string, circuitId: string): void {
+    this.lobbyRoom?.send('send_invite', { targetSessionId, roomCode, roomId, circuitId });
+  }
+
+  public disconnectLobby(): void {
+    if (this.lobbyRoom) {
+      this.lobbyRoom.leave();
+      this.lobbyRoom = null;
+    }
+  }
+
   public async connect(
     mode: 'player' | 'spectator',
     sim: RaceSimulation,
     onStatus: (status: OnlineStatus) => void,
-    onTyreChange: (driverId: number, compound: TyreCompound) => void
-  ): Promise<void> {
+    onTyreChange: (driverId: number, compound: TyreCompound) => void,
+    opts?: ConnectRoomOptions
+  ): Promise<string> {
     this.disconnect();
 
-    this.room = await this.client.joinOrCreate('monza_race', { mode });
+    if (opts?.roomId) {
+      this.room = await this.client.joinById(opts.roomId, { mode, circuitId: opts.circuitId });
+    } else if (opts?.createNew) {
+      this.room = await this.client.create('monza_race', { mode, circuitId: opts.circuitId });
+    } else {
+      this.room = await this.client.joinOrCreate('monza_race', { mode, circuitId: opts?.circuitId });
+    }
+    this.currentRoomId = this.room.roomId;
     sim.isRemoteControlled = true;
 
     this.room.onMessage('assigned', (msg: { role: 'player' | 'spectator'; teamIndex: number }) => {
@@ -112,10 +213,15 @@ export class MultiplayerService {
     this.room.onLeave(() => {
       this.role = 'offline';
       this.teamIndex = -1;
+      this.currentRoomId = '';
+      this.currentRoomCode = '';
       sim.isRemoteControlled = false;
       this.room = null;
+      this.lobbyRoom?.send('leave_room');
       onStatus({ role: 'offline', teamIndex: -1, activePlayers: 0, spectators: 0 });
     });
+
+    return this.room.roomId;
   }
 
   public sendCommand(driverId: number, action: 'pace' | 'ers' | 'tyre' | 'box', val?: string): void {
@@ -128,6 +234,9 @@ export class MultiplayerService {
       this.room.leave();
       this.room = null;
     }
+    this.currentRoomId = '';
+    this.currentRoomCode = '';
+    this.lobbyRoom?.send('leave_room');
     this.role = 'offline';
     this.teamIndex = -1;
   }

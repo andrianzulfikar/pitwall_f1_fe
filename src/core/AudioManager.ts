@@ -59,14 +59,29 @@ export class AudioManager {
   private isLoaded = false;
   public enabled = true;
 
+  private silentUnlocked = false;
+
   public unlock(): void {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       void this.preloadAll();
-    } else if (this.ctx.state === 'suspended') {
+    }
+    if (this.ctx.state !== 'running') {
       void this.ctx.resume();
+    }
+    if (!this.silentUnlocked) {
+      try {
+        const buffer = this.ctx.createBuffer(1, 1, 22050);
+        const source = this.ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(this.ctx.destination);
+        source.start(0);
+        this.silentUnlocked = true;
+      } catch {
+        // Ignore if mobile browser blocks before next gesture
+      }
     }
   }
 

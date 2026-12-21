@@ -7,7 +7,8 @@ import { CircuitId } from './engine/circuits';
 import { ErsMode, PaceMode, RaceSimulation, TyreCompound } from './engine/RaceSimulation';
 import { SceneManager } from './engine/SceneManager';
 import { RaceHud } from './features/hud/RaceHud';
-import { MultiplayerService } from './services/MultiplayerService';
+import { OnlineLobby } from './features/lobby/OnlineLobby';
+import { ConnectRoomOptions, MultiplayerService } from './services/MultiplayerService';
 
 const SAVE_STORAGE_KEY = 'pitwall_f1_save_v1';
 const CAMERA_ORDER: CameraPreset[] = ['line', 'wide', 'follow', 'onboard', 'pit', 'paddock', 'circuit'];
@@ -224,20 +225,28 @@ sceneManager = new SceneManager(
 hud = new RaceHud(sim);
 hud.onCommand = (driverId, action, val) => mp.sendCommand(driverId, action, val);
 
-async function joinLiveRace(mode: 'player' | 'spectator'): Promise<void> {
-  if (mp.isConnected()) {
-    mp.disconnect();
-    sim.isRemoteControlled = false;
-    sim.setPlayerTeam(0);
-    netBadge.textContent = 'Offline';
-    netBadge.classList.remove('gamepad-on');
-    onlineBtn.textContent = 'Online';
-    return;
+const onlineLobbyOverlay = document.getElementById('onlineLobbyOverlay')!;
+const inviteToast = document.getElementById('inviteToast')!;
+
+function leaveLiveRace(): void {
+  mp.disconnect();
+  sim.isRemoteControlled = false;
+  sim.setPlayerTeam(0);
+  netBadge.textContent = 'Offline';
+  netBadge.classList.remove('gamepad-on');
+  onlineBtn.textContent = 'Online';
+}
+
+async function joinLiveRace(mode: 'player' | 'spectator', opts?: ConnectRoomOptions): Promise<string | null> {
+  if (opts?.circuitId && opts.circuitId !== circuitSelect.value) {
+    const cid = opts.circuitId as CircuitId;
+    circuitSelect.value = cid;
+    sceneManager.loadCircuit(cid);
   }
 
   netBadge.textContent = 'Connecting...';
   try {
-    await mp.connect(
+    const roomId = await mp.connect(
       mode,
       sim,
       (status) => {
@@ -245,28 +254,47 @@ async function joinLiveRace(mode: 'player' | 'spectator'): Promise<void> {
           const teamName = F1_TEAMS[status.teamIndex]?.name ?? `Tim ${status.teamIndex + 1}`;
           netBadge.textContent = `${teamName} (${status.activePlayers}/10)`;
           netBadge.classList.add('gamepad-on');
-          onlineBtn.textContent = 'Leave';
+          onlineBtn.textContent = 'Lobby';
         } else if (status.role === 'spectator') {
           netBadge.textContent = `Spectator (${status.spectators})`;
           netBadge.classList.add('gamepad-on');
-          onlineBtn.textContent = 'Leave';
+          onlineBtn.textContent = 'Lobby';
         } else {
           netBadge.textContent = 'Offline';
           netBadge.classList.remove('gamepad-on');
           onlineBtn.textContent = 'Online';
         }
       },
-      (driverId, compound) => sceneManager.updateCarTyre(driverId, compound)
+      (driverId, compound) => sceneManager.updateCarTyre(driverId, compound),
+      opts
     );
+    return roomId;
   } catch (err) {
     logger.error('Multiplayer connection failed', { err: String(err) });
     netBadge.textContent = 'Offline (Err)';
     sim.isRemoteControlled = false;
+    return null;
   }
 }
 
-onlineBtn.addEventListener('click', () => void joinLiveRace('player'));
-spectateBtn.addEventListener('click', () => void joinLiveRace('spectator'));
+const onlineLobby = new OnlineLobby(onlineLobbyOverlay, inviteToast, mp, {
+  onCreateOrJoin: ({ mode, roomId, circuitId, createNew }) =>
+    joinLiveRace(mode, { roomId, circuitId, createNew }),
+  onLeaveRace: leaveLiveRace,
+  getCurrentCircuit: () => (circuitSelect.value as CircuitId) || 'monza',
+});
+
+onlineBtn.addEventListener('click', () => {
+  void onlineLobby.open();
+});
+spectateBtn.addEventListener('click', () => {
+  if (mp.isConnected()) {
+    leaveLiveRace();
+  } else {
+    void joinLiveRace('spectator');
+  }
+});
+onlineLobby.handleIncomingUrlInvite();
 
 document.querySelectorAll<HTMLButtonElement>('.cam-btn').forEach((btn) => {
   btn.addEventListener('click', () => setCameraByPreset(btn.dataset.cam as CameraPreset));
@@ -333,8 +361,11 @@ soundBtn.addEventListener('click', () => {
   soundBtn.classList.toggle('manual-on', audio.enabled);
 });
 
-window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
-window.addEventListener('keydown', () => audio.unlock(), { once: true });
+const unlockAudioGesture = () => audio.unlock();
+document.addEventListener('touchstart', unlockAudioGesture, { passive: true });
+document.addEventListener('pointerdown', unlockAudioGesture, { passive: true });
+document.addEventListener('click', unlockAudioGesture, { passive: true });
+document.addEventListener('keydown', unlockAudioGesture);
 
 manualBtn.addEventListener('click', () => {
   sim.manualDriveEnabled = !sim.manualDriveEnabled;
