@@ -499,30 +499,45 @@ export class SceneManager {
     const driver = this.simulation.drivers.find((d) => d.id === car.id);
     const t = driver?.trackT ?? 0;
     this.circuit.trackCurve.getTangentAt(t, this._tangent).normalize();
-
-    this.rearCamera.position.set(
-      car.mesh.position.x - this._tangent.x * 1.4,
-      car.mesh.position.y + 1.35,
-      car.mesh.position.z - this._tangent.z * 1.4
-    );
-    this.rearCamera.lookAt(
-      car.mesh.position.x - this._tangent.x * 32,
-      car.mesh.position.y + 0.85,
-      car.mesh.position.z - this._tangent.z * 32
-    );
+    this._right.crossVectors(this._tangent, this._up).normalize();
 
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const mirrorW = 240;
-    const mirrorH = 72;
-    const mirrorX = Math.round((w - mirrorW) * 0.5);
-    const mirrorY = Math.max(0, h - 66 - mirrorH);
-
     this.renderer.setScissorTest(true);
-    this.renderer.setScissor(mirrorX, mirrorY, mirrorW, mirrorH);
-    this.renderer.setViewport(mirrorX, mirrorY, mirrorW, mirrorH);
-    this.renderer.clearDepth();
-    this.renderer.render(this.scene, this.rearCamera);
+
+    const renderSlot = (elId: string, sideSign: -1 | 1): void => {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      this.rearCamera.aspect = rect.width / rect.height;
+      this.rearCamera.updateProjectionMatrix();
+      this.rearCamera.position.set(
+        car.mesh.position.x + this._right.x * sideSign * 1.15 - this._tangent.x * 0.6,
+        car.mesh.position.y + 1.15,
+        car.mesh.position.z + this._right.z * sideSign * 1.15 - this._tangent.z * 0.6
+      );
+      this.rearCamera.lookAt(
+        car.mesh.position.x - this._tangent.x * 34 + this._right.x * sideSign * 5.5,
+        car.mesh.position.y + 0.85,
+        car.mesh.position.z - this._tangent.z * 34 + this._right.z * sideSign * 5.5
+      );
+
+      const x = Math.round(rect.left);
+      const y = Math.max(0, Math.round(h - rect.bottom));
+      const mw = Math.round(rect.width);
+      const mh = Math.round(rect.height);
+
+      this.renderer.setScissor(x, y, mw, mh);
+      this.renderer.setViewport(x, y, mw, mh);
+      this.renderer.clearDepth();
+      this.renderer.render(this.scene, this.rearCamera);
+    };
+
+    renderSlot('rearMirrorLeft', -1);
+    renderSlot('rearMirrorRight', 1);
+
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, w, h);
   }
