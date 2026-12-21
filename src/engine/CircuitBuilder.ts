@@ -329,25 +329,37 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
     disposables.push(waterGeo, waterMat);
   }
 
-  // 2. Main Track & Pit Spline (600 segmen + tekstur aspal/kerb berulang untuk sensasi kecepatan)
+  // 2. Main Track & Pit Spline (600 segmen + offset vertikal & polygonOffset anti z-fighting/kelap-kelip)
   const repeatY = Math.max(80, Math.round(trackCurve.getLength() / 18));
   const kerbTex = createKerbStripeTexture(data.kerbColor ?? 0xd93829, repeatY * 2);
+  kerbTex.anisotropy = 4;
   const kerbGeo = createRibbonGeometry(trackCurve, 600, data.trackWidth + 2.6, 0.01);
   const kerbMat = new THREE.MeshLambertMaterial({
     map: kerbTex,
     flatShading: true,
     side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 2,
   });
   group.add(new THREE.Mesh(kerbGeo, kerbMat));
   disposables.push(kerbGeo, kerbMat, kerbTex);
 
   const roadTex = createRoadSpeedTexture(repeatY);
-  const asphaltGeo = createRibbonGeometry(trackCurve, 600, data.trackWidth, 0.025);
-  const asphaltMat = new THREE.MeshLambertMaterial({ map: roadTex, flatShading: true, side: THREE.DoubleSide });
+  roadTex.anisotropy = 4;
+  const asphaltGeo = createRibbonGeometry(trackCurve, 600, data.trackWidth, 0.09);
+  const asphaltMat = new THREE.MeshLambertMaterial({
+    map: roadTex,
+    flatShading: true,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
   group.add(new THREE.Mesh(asphaltGeo, asphaltMat));
   disposables.push(asphaltGeo, asphaltMat, roadTex);
 
-  const racingLineGeo = createRibbonGeometry(trackCurve, 600, 0.45, 0.035);
+  const racingLineGeo = createRibbonGeometry(trackCurve, 600, 0.45, 0.14);
   const racingLineMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
@@ -363,7 +375,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
     ([x, y, z]) => new THREE.Vector3(x * pitScale, y * 2.5, (z - 20) * 1.3 + 20)
   );
   const pitCurve = new THREE.CatmullRomCurve3(pitPts, false);
-  const pitGeo = createRibbonGeometry(pitCurve, 60, data.pitWidth, 0.022);
+  const pitGeo = createRibbonGeometry(pitCurve, 60, data.pitWidth, 0.085);
   const pitMesh = new THREE.Mesh(pitGeo, asphaltMat);
   group.add(pitMesh);
   disposables.push(pitGeo);

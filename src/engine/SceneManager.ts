@@ -679,17 +679,20 @@ export class SceneManager {
         this.camera.updateProjectionMatrix();
       }
       this.circuit.trackCurve.getTangentAt(t, this._tangent).normalize();
-      this._right.crossVectors(this._tangent, this._up).normalize();
-      const steerLook = this.simulation.manualDriveEnabled ? this.simulation.manualSteer * 2.2 : 0;
+      const headYaw = (driver?.headingOffset ?? 0) * 0.5;
+      const cosY = Math.cos(headYaw);
+      const sinY = Math.sin(headYaw);
+      const lookDirX = this._tangent.x * cosY + this._tangent.z * sinY;
+      const lookDirZ = -this._tangent.x * sinY + this._tangent.z * cosY;
       this.camera.position.set(
-        car.mesh.position.x - this._tangent.x * 0.85 + sx,
+        car.mesh.position.x - lookDirX * 0.85 + sx,
         car.mesh.position.y + 1.48 + sy,
-        car.mesh.position.z - this._tangent.z * 0.85
+        car.mesh.position.z - lookDirZ * 0.85
       );
       this.controls.target.set(
-        car.mesh.position.x + this._tangent.x * 18 + this._right.x * steerLook,
+        car.mesh.position.x + lookDirX * 18,
         car.mesh.position.y + 0.35,
-        car.mesh.position.z + this._tangent.z * 18 + this._right.z * steerLook
+        car.mesh.position.z + lookDirZ * 18
       );
       this.controls.update();
       return;

@@ -151,9 +151,11 @@ export class RaceSimulation {
   public gearboxMode: 'auto' | 'manual' = 'auto';
   public manualGear = 1;
   private trackCurvatures: number[] = [];
+  private smoothSteer = 0;
 
   public setTrackCurvature(curvatures: number[]): void {
     this.trackCurvatures = curvatures;
+    void this.trackCurvatures;
   }
 
   public assignOnlineGridSlot(driverId: number, slotOffset: number): void {
@@ -565,20 +567,19 @@ export class RaceSimulation {
           d.spinVelocity += Math.sin(performance.now() * 0.022) * 0.9 * dt;
         }
       }
-      // Handling responsif & stabil dengan dorongan tikungan terukur + rotasi hidung visual
-      const steerSpeed = 14.0 * Math.max(0.7, 1 - Math.max(0, speedKmh - 200) / 700);
-      d.laneOffset += this.manualSteer * steerSpeed * dt;
-
-      if (this.trackCurvatures.length > 0 && speedKmh > 70) {
-        const cIdx = Math.floor((((d.trackT % 1) + 1) % 1) * this.trackCurvatures.length) % this.trackCurvatures.length;
-        const curvature = this.trackCurvatures[cIdx];
-        if (Math.abs(curvature) > 0.05) {
-          d.laneOffset += Math.max(-4.5, Math.min(4.5, curvature * (speedKmh / 110) * 3.2)) * dt;
-        }
+      // Belok seperti mobil asli (bukan geser menyamping): diam = tidak geser, bergerak = hidung berputar & melengkung
+      this.smoothSteer += (this.manualSteer - this.smoothSteer) * Math.min(1, dt * 7.5);
+      if (this.manualSteer === 0 && Math.abs(this.smoothSteer) < 0.008) {
+        this.smoothSteer = 0;
       }
-
-      const targetHeading = -this.manualSteer * 0.16;
-      d.headingOffset += (targetHeading - d.headingOffset) * Math.min(1, dt * 10);
+      if (speedKmh >= 3) {
+        const speedRamp = Math.min(1, speedKmh / 50);
+        d.headingOffset = -this.smoothSteer * 0.28 * speedRamp;
+        const latSpeed = Math.max(-11, Math.min(11, -Math.sin(d.headingOffset) * (speedKmh / 3.6) * 0.34));
+        d.laneOffset += latSpeed * dt;
+      } else {
+        d.headingOffset = 0;
+      }
 
       if (this.manualBrake > 0) {
         speedKmh = Math.max(0, speedKmh - 245 * this.manualBrake * dt);
