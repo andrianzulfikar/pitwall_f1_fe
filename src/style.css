@@ -248,8 +248,18 @@ body.force-touch .touch-controls {
   cursor: pointer;
   backdrop-filter: blur(6px);
   user-select: none;
-  touch-action: manipulation;
+  touch-action: none;
+  position: relative;
   transition: transform 0.08s ease, filter 0.08s ease;
+}
+/* Area tekan tak terlihat di luar tepi tombol (separuh jarak antar-tombol) agar mudah ditekan */
+.touch-btn::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+.touch-row-primary .touch-btn::after {
+  inset: -9px;
 }
 .touch-row-primary .touch-btn {
   min-width: 60px;
@@ -299,13 +309,14 @@ body.force-touch .touch-controls {
     0 8px 22px rgba(0, 0, 0, 0.65);
   pointer-events: none;
 }
+/* Sudut kecil: gambar spion WebGL berbentuk persegi, sudut besar membuatnya keluar bingkai */
 .side-mirror-frame.left {
   left: 16px;
-  border-radius: 18px 8px 14px 10px;
+  border-radius: 4px;
 }
 .side-mirror-frame.right {
-  right: 78px;
-  border-radius: 8px 18px 10px 14px;
+  right: 16px;
+  border-radius: 4px;
 }
 @media (pointer: coarse), (max-width: 900px) {
   .side-mirror-frame {
@@ -315,7 +326,7 @@ body.force-touch .touch-controls {
     border-width: 2.5px;
   }
   .side-mirror-frame.left { left: 10px; }
-  .side-mirror-frame.right { right: 66px; }
+  .side-mirror-frame.right { right: 10px; }
 }
 .mirror-track { display: none; }
 
@@ -478,6 +489,8 @@ body.force-touch .touch-controls {
 .lobby-header-actions { display: flex; gap: 8px; }
 .lobby-status { font-size: 11px; font-weight: 700; color: #f87171; }
 .lobby-status.is-online { color: #10b981; }
+.lobby-joined { margin-top: 4px; font-size: 12px; font-weight: 700; color: #facc15; }
+.lobby-row-actions button:disabled { opacity: 0.55; cursor: default; }
 .lobby-feedback {
   background: rgba(56, 189, 248, 0.14);
   border: 1px solid rgba(56, 189, 248, 0.35);
@@ -850,4 +863,11 @@ body.force-touch .touch-controls {
   .speed-circle { font-size: 12.5px; }
   .gear-circle { font-size: 20px; }
   .integrity-circle { font-size: 11px; }
+}
+
+.start-menu-card { position: relative; }
+.start-menu-lang {
+  position: absolute;
+  top: 14px;
+  right: 14px;
 }

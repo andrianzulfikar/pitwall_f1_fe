@@ -1,6 +1,6 @@
 import './style.css';
 import { AudioManager } from './core/AudioManager';
-import { CameraPreset, F1_TEAMS, kAppVersionLabel, QualityPreset } from './core/config';
+import { CameraPreset, F1_TEAMS, kAppVersionLabel, QualityPreset, TimeOfDay } from './core/config';
 import { GamepadController } from './core/GamepadController';
 import { installGlobalErrorHandlers, logger } from './core/logger';
 import { CircuitId } from './engine/circuits';
@@ -10,9 +10,15 @@ import { RaceHud } from './features/hud/RaceHud';
 import { TrackMinimap } from './features/hud/TrackMinimap';
 import { OnlineLobby } from './features/lobby/OnlineLobby';
 import { ConnectRoomOptions, MultiplayerService } from './services/MultiplayerService';
+import { getLang, setLang, startDomTranslation, t } from './core/i18n';
 
 const SAVE_STORAGE_KEY = 'pitwall_f1_save_v1';
-const CAMERA_ORDER: CameraPreset[] = ['line', 'wide', 'follow', 'onboard', 'pit', 'paddock', 'circuit'];
+const CAMERA_ORDER: CameraPreset[] = ['line', 'wide', 'follow', 'onboard', 'chase', 'pit', 'paddock', 'circuit'];
+const TIME_ORDER: TimeOfDay[] = ['day', 'afternoon', 'night'];
+const TIME_LABEL: Record<TimeOfDay, string> = { day: 'Siang', afternoon: 'Sore', night: 'Malam' };
+let timeIndex = 0;
+/** Manual dimatikan otomatis karena menuju pit; dinyalakan lagi setelah keluar pit. */
+let autoPitManualOff = false;
 const PACE_ORDER: PaceMode[] = ['save', 'balanced', 'push'];
 const ERS_ORDER: ErsMode[] = ['harvest', 'auto', 'overtake'];
 const TYRE_ORDER: TyreCompound[] = ['S', 'M', 'H', 'I', 'W'];
@@ -65,14 +71,15 @@ let lastStartLights = 0;
 let lastPhase = 'countdown';
 let lastPitState = 'track';
 let lastErsMode = 'auto';
-let brakeSfxCooldown = 0;
 
 const sim = new RaceSimulation(
   (radioMsg) => hud?.showRadio(radioMsg),
   (driverId, compound) => sceneManager?.updateCarTyre(driverId, compound),
   (driverId) => {
     sceneManager?.triggerCrashEffect(driverId);
-    if (driverId === hud?.selectedDriverId || sim.drivers.find((d) => d.id === driverId)?.isPlayer) {
+    // Hanya mobil yang sedang dikemudikan/ditonton; tabrakan rekan setim di tempat lain tidak bersuara
+    const ownCarId = sim.manualDriveEnabled ? sim.manualDriverId : hud?.selectedDriverId;
+    if (driverId === ownCarId) {
       audio.playSfx('crash_impact', 0.65);
     }
   }
@@ -230,7 +237,7 @@ function updateDamageHud(): void {
     pitAlertText.textContent =
       d.detachedWheel !== 'none'
         ? 'BAN LEPAS! Masuk pit untuk ganti ban & perbaikan!'
-        : `INTEGRITY ${healthPct}%! Masuk pit untuk perbaikan body.`;
+        : t('INTEGRITY {pct}%! Masuk pit untuk perbaikan body.', { pct: healthPct });
   }
 }
 
@@ -265,7 +272,6 @@ sceneManager = new SceneManager(
     }
     lastPhase = sim.racePhase;
 
-    brakeSfxCooldown = Math.max(0, brakeSfxCooldown - dt);
     const activeDriver = sim.drivers.find((d) => d.id === hud.selectedDriverId);
     if (activeDriver) {
       if (lastPitState === 'track' && activeDriver.pitState !== 'track') {
@@ -273,15 +279,30 @@ sceneManager = new SceneManager(
       }
       lastPitState = activeDriver.pitState;
 
+      // Pit lane masuk & box: AI mengambil alih; saat pit_out kemudi kembali agar mobil menunggu gas di pintu keluar
+      const headingToPit = activeDriver.pitState === 'pit_in' || activeDriver.pitState === 'pit_box';
+      if (headingToPit && sim.manualDriveEnabled && sim.manualDriverId === activeDriver.id) {
+        autoPitManualOff = true;
+        setManualDrive(false);
+        hud.showRadio({ speaker: 'Pit Wall', lap: activeDriver.lap, text: 'Menuju Pit Otomatis' });
+      } else if (!headingToPit && autoPitManualOff) {
+        autoPitManualOff = false;
+        setManualDrive(true);
+      }
+
       if (activeDriver.ersMode === 'overtake' && lastErsMode !== 'overtake') {
         audio.playSfx('ers_boost', 0.45);
       }
       lastErsMode = activeDriver.ersMode;
 
-      if (brake > 0.5 && activeDriver.speedKmh > 90 && brakeSfxCooldown <= 0 && sim.speedMultiplier > 0) {
-        audio.playSfx('brake_screech', 0.35);
-        brakeSfxCooldown = 1.2;
-      }
+      const isDrivingThis = sim.manualDriveEnabled && sim.manualDriverId === activeDriver.id;
+      audio.updateTyres(
+        brake,
+        activeDriver.speedKmh,
+        isDrivingThis ? sim.manualGripUsage : 0,
+        isDrivingThis && sim.manualSurface === 'kerb',
+        isDrivingThis && sim.racePhase === 'racing' && sim.speedMultiplier > 0
+      );
 
       const activeGear = audio.updateEngine(
         activeDriver.speedKmh,
@@ -360,6 +381,7 @@ async function joinLiveRace(mode: 'player' | 'spectator', opts?: ConnectRoomOpti
   }
 }
 
+let onlineGridSlot = -1;
 const onlineLobby = new OnlineLobby(onlineLobbyOverlay, inviteToast, mp, {
   onCreateOrJoin: ({ mode, roomId, circuitId, createNew }) =>
     joinLiveRace(mode, { roomId, circuitId, createNew }),
@@ -369,8 +391,10 @@ const onlineLobby = new OnlineLobby(onlineLobbyOverlay, inviteToast, mp, {
     for (let i = 0; i < sid.length; i++) hash += sid.charCodeAt(i);
     sim.startIntroCountdown(10);
     applyLocalPlayerName(localStorage.getItem('pitwall_player_name') || '');
-    sim.assignOnlineGridSlot(hud.selectedDriverId, hash % 8);
-    sceneManager.startCinematicIntro(10, () => setCameraByPreset('onboard'));
+    // Slot sementara sampai daftar pemain room diterima; sesudahnya urut sessionId (pasti berbeda)
+    onlineGridSlot = hash % 8;
+    sim.assignOnlineGridSlot(hud.selectedDriverId, onlineGridSlot);
+    sceneManager.startCinematicIntro(10, () => setCameraByPreset('chase'));
     onlineBtn.textContent = 'Lobby';
     netBadge.textContent = `Room ${roomCode} (1 Online)`;
     netBadge.classList.add('gamepad-on');
@@ -387,7 +411,12 @@ const onlineLobby = new OnlineLobby(onlineLobbyOverlay, inviteToast, mp, {
         const col = me ? F1_TEAMS[me.teamIndex]?.color : undefined;
         return typeof col === 'number' ? `#${col.toString(16).padStart(6, '0')}` : '#10b981';
       },
-      (driverId, hexColor) => sceneManager.updateCarColor(driverId, hexColor)
+      (driverId, hexColor) => sceneManager.updateCarColor(driverId, hexColor),
+      (slotIndex) => {
+        if (slotIndex === onlineGridSlot) return;
+        onlineGridSlot = slotIndex;
+        sim.assignOnlineGridSlot(hud.selectedDriverId, slotIndex);
+      }
     );
   },
   onLeaveRace: leaveLiveRace,
@@ -433,7 +462,7 @@ async function refreshMultiplayerBadge(): Promise<void> {
     const data = (await res.json()) as { users?: unknown[]; rooms?: unknown[] };
     const roomCount = data.rooms?.length ?? 0;
     const userCount = data.users?.length ?? 0;
-    multiplayerLiveStats.textContent = `${roomCount} Room Aktif · ${userCount} Online`;
+    multiplayerLiveStats.textContent = t('{rooms} Room Aktif · {users} Online', { rooms: roomCount, users: userCount });
   } catch {
     multiplayerLiveStats.textContent = 'Siap Online';
   }
@@ -456,7 +485,7 @@ singlePlayerBtn?.addEventListener('click', () => {
   applyMenuCircuit();
   sim.startIntroCountdown(10);
   applyLocalPlayerName(localStorage.getItem('pitwall_player_name') || '');
-  sceneManager.startCinematicIntro(10, () => setCameraByPreset('onboard'));
+  sceneManager.startCinematicIntro(10, () => setCameraByPreset('chase'));
   startMenuOverlay?.classList.add('hidden');
   sim.speedMultiplier = 1;
   hud.syncSpeedButtons();
@@ -520,6 +549,25 @@ circuitSelect.addEventListener('change', () => {
   hud.render();
 });
 
+document.getElementById('timeBtn')!.addEventListener('click', (e) => {
+  timeIndex = (timeIndex + 1) % TIME_ORDER.length;
+  const tod = TIME_ORDER[timeIndex];
+  sceneManager.setTimeOfDay(tod);
+  (e.currentTarget as HTMLButtonElement).textContent = TIME_LABEL[tod];
+});
+
+const langBtns = document.querySelectorAll<HTMLButtonElement>('.lang-btn');
+const renderLangBtns = () => langBtns.forEach((b) => (b.textContent = getLang() === 'id' ? 'EN' : 'ID'));
+langBtns.forEach((b) =>
+  b.addEventListener('click', () => {
+    setLang(getLang() === 'id' ? 'en' : 'id');
+    renderLangBtns();
+    hud.render();
+  })
+);
+renderLangBtns();
+startDomTranslation();
+
 rainBtn.addEventListener('click', () => {
   const on = sim.toggleRain();
   rainBtn.classList.toggle('rain-on', on);
@@ -545,10 +593,14 @@ document.addEventListener('pointerdown', unlockAudioGesture, { passive: true });
 document.addEventListener('click', unlockAudioGesture, { passive: true });
 document.addEventListener('keydown', unlockAudioGesture);
 
+function setManualDrive(on: boolean): void {
+  sim.manualDriveEnabled = on;
+  manualBtn.textContent = on ? 'Manual: On' : 'Manual: Off';
+  manualBtn.classList.toggle('manual-on', on);
+}
 manualBtn.addEventListener('click', () => {
-  sim.manualDriveEnabled = !sim.manualDriveEnabled;
-  manualBtn.textContent = sim.manualDriveEnabled ? 'Manual: On' : 'Manual: Off';
-  manualBtn.classList.toggle('manual-on', sim.manualDriveEnabled);
+  autoPitManualOff = false;
+  setManualDrive(!sim.manualDriveEnabled);
 });
 
 const restartRace = () => {
@@ -616,14 +668,16 @@ function bindHoldButton(id: string, key: 'touchLeft' | 'touchRight' | 'touchGas'
   if (!el) return;
   el.addEventListener('pointerdown', (e) => {
     e.preventDefault();
+    // Tangkap pointer: jempol yang bergeser keluar tombol tetap menahan input sampai diangkat
+    el.setPointerCapture(e.pointerId);
     driveInput[key] = true;
   });
   const release = () => {
     driveInput[key] = false;
   };
   el.addEventListener('pointerup', release);
-  el.addEventListener('pointerleave', release);
   el.addEventListener('pointercancel', release);
+  el.addEventListener('lostpointercapture', release);
 }
 
 bindHoldButton('touchSteerLeftBtn', 'touchLeft');

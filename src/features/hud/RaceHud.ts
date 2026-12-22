@@ -202,7 +202,7 @@ export class RaceHud {
       <div class="dc-head">
         <div>
           <div class="dc-name">#${d.carNumber} ${d.fullName}</div>
-          <div class="dc-sub">${d.speedKmh} km/h · Lap ${Math.min(this.sim.totalLaps, d.lap)}</div>
+          <div class="dc-sub">${Math.round(d.speedKmh)} km/h · Lap ${Math.min(this.sim.totalLaps, d.lap)}</div>
         </div>
         <div class="dc-pos">P${pos}</div>
       </div>
