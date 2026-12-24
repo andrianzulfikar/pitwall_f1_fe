@@ -95,6 +95,7 @@ const EN: Record<string, string> = {
   'Menuju Pit Otomatis': 'Heading to the pits automatically',
   'Progres balapan tersimpan di browser.': 'Race progress saved in this browser.',
   'Belum ada data simpanan yang valid.': 'No valid saved race yet.',
+  'Simpanan tidak bisa dimuat saat balapan online.': 'You can\'t load a save during an online race.',
   'Ban lepas! Mobil masuk pit otomatis untuk ganti ban.': 'Wheel off! The car is pitting automatically for new tyres.',
   'Integritas {pct}%! Mobil masuk pit otomatis untuk perbaikan.': 'Integrity {pct}%! The car is pitting automatically for repairs.',
   '{rooms} Room Aktif · {users} Online': '{rooms} active rooms · {users} online',

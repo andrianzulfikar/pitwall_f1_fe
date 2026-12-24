@@ -146,6 +146,11 @@ export class MultiplayerService {
     return this.room !== null;
   }
 
+  /** Sedang di balapan online, lewat Colyseus atau lobi HTTP. */
+  public isInRace(): boolean {
+    return this.isConnected() || this.httpSyncTimer !== null;
+  }
+
   public isLobbyConnected(): boolean {
     return this.lobbyRoom !== null || this.httpLobbyActive;
   }

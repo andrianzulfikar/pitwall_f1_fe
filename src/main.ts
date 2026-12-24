@@ -325,11 +325,19 @@ if (savedPlayerName) applyLocalPlayerName(savedPlayerName);
 const onlineLobbyOverlay = document.getElementById('onlineLobbyOverlay')!;
 const inviteToast = document.getElementById('inviteToast')!;
 
+function savedTotalLaps(): number {
+  const laps = Number(localStorage.getItem(LAPS_STORAGE_KEY));
+  return LAP_OPTIONS.includes(laps as (typeof LAP_OPTIONS)[number]) ? laps : DEFAULT_TOTAL_LAPS;
+}
+
 function leaveLiveRace(): void {
   mp.stopHttpRaceSync(sim);
   mp.disconnect();
   sim.isRemoteControlled = false;
   sim.setPlayerTeam(0);
+  // Lap host hanya berlaku di room; balapan lokal kembali ke pilihan pemain
+  sim.setTotalLaps(savedTotalLaps());
+  hud.render();
   netBadge.textContent = 'Offline';
   netBadge.classList.remove('gamepad-on');
 }
@@ -439,8 +447,7 @@ const multiplayerLiveStats = document.getElementById('multiplayerLiveStats');
 const menuLapSelect = document.getElementById('menuLapSelect') as HTMLSelectElement | null;
 
 // Jumlah lap Single Player (default 5, diingat di browser); balapan online memakai pilihan host
-const savedLaps = Number(localStorage.getItem(LAPS_STORAGE_KEY));
-sim.setTotalLaps(LAP_OPTIONS.includes(savedLaps as (typeof LAP_OPTIONS)[number]) ? savedLaps : DEFAULT_TOTAL_LAPS);
+sim.setTotalLaps(savedTotalLaps());
 if (menuLapSelect) {
   menuLapSelect.innerHTML = LAP_OPTIONS.map((n) => `<option value="${n}">${n}</option>`).join('');
   menuLapSelect.value = String(sim.totalLaps);
@@ -530,6 +537,14 @@ document.getElementById('saveBtn')!.addEventListener('click', () => {
 });
 
 document.getElementById('loadBtn')!.addEventListener('click', () => {
+  if (mp.isInRace()) {
+    hud.showRadio({
+      speaker: 'System · Load',
+      lap: sim.getLeaderLap(),
+      text: 'Simpanan tidak bisa dimuat saat balapan online.',
+    });
+    return;
+  }
   const raw = localStorage.getItem(SAVE_STORAGE_KEY);
   if (!raw || !sim.deserialize(raw)) {
     hud.showRadio({

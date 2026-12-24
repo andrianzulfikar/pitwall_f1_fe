@@ -13,6 +13,8 @@ Reverse-chronological, headings `## FE X.Y.Z (YYYY-MM-DD)`.
 - **Dua pemain online bisa memakai tim yang sama.** Perbaikan: setiap peer mendapat tim berbeda.
 - **Mobil yang sedikit keluar kerb di sirkuit datar dianggap jatuh.** Perbaikan: jatuh hanya berlaku di bagian trek yang ditinggikan minimal 1 m.
 - **Memuat simpanan mengubah jumlah lap balapan.** Perbaikan: `deserialize` memulihkan `totalLaps` dan membatasi lap.
+- **Jumlah lap host terbawa ke balapan lokal, dan memuat simpanan saat online mengganti jumlah lap room.** Perbaikan: keluar room memulihkan pilihan pemain; Load ditolak saat balapan online.
+- **Link undangan untuk sirkuit lain membuka Monza.** Akar masalah: `open()` menimpa sirkuit dari link. Perbaikan: sirkuit link dipasang setelah `open()`.
 - **Security: nama pemain lain masuk ke `innerHTML` tanpa filter di FE.** Tidak bisa dieksploitasi karena BE sudah menyaring nama. Perbaikan: `cleanPlayerName` di titik masuk nama. Tes regresi: `test/simulation.test.ts`.
 
 ## FE 0.0.11 (2026-12-22)

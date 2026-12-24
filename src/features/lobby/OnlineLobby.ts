@@ -149,12 +149,11 @@ export class OnlineLobby {
     const circuit = params.get('circuit') as CircuitId | null;
     const laps = Number(params.get('laps'));
     if (!roomId) return;
-    // Disimpan lokal: open() mengembalikan activeLaps ke default sebelum daftar room diterima
+    // Disimpan lokal: open() mengembalikan activeLaps dan activeCircuit ke default sebelum daftar room diterima
     const linkLaps = LAP_OPTIONS.includes(laps as (typeof LAP_OPTIONS)[number]) ? laps : DEFAULT_TOTAL_LAPS;
-    if (circuit && CIRCUITS.some((c) => c.id === circuit)) {
-      this.activeCircuit = circuit;
-    }
+    const linkCircuit = CIRCUITS.find((c) => c.id === circuit)?.id;
     void this.open().then(async () => {
+      if (linkCircuit) this.activeCircuit = linkCircuit;
       if (this.mp.isHttpLobbyMode()) {
         this.enterHttpRoom(roomId, roomId, this.activeCircuit, 2, true, this.lapsOf(roomId, linkLaps));
         return;

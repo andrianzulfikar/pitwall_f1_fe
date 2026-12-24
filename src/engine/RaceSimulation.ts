@@ -1182,7 +1182,8 @@ export class RaceSimulation {
       this.drivers = snap.drivers.map((d, idx) => ({
         ...d,
         id: idx + 1,
-        lap: clamp(d.lap, 1, this.totalLaps, 1),
+        // Mobil yang sudah finis tetap finis (lap = totalLaps + 1), termasuk saat total lap simpanan dibatasi
+        lap: d.lap > snap.totalLaps ? this.totalLaps + 1 : clamp(d.lap, 1, this.totalLaps, 1),
         tyreCompound: validTyres.includes(d.tyreCompound) ? d.tyreCompound : 'M',
         tyreLife: clamp(d.tyreLife, 5, 100, 100),
         tyreTemp: clamp(d.tyreTemp, 40, 130, 84),

@@ -581,6 +581,12 @@ test('Muat simpanan: jumlah lap ikut dipulihkan, mobil tetap bisa jalan', () => 
   old.drivers[5].lap = 45;
   assert.ok(sim.deserialize(old.serialize()));
   assert.ok(sim.drivers[5].lap <= sim.totalLaps);
+  // Mobil yang sudah finis tidak boleh balapan lagi setelah dimuat
+  const done = new RaceSimulation();
+  done.setTotalLaps(5);
+  done.drivers[2].lap = 6;
+  assert.ok(sim.deserialize(done.serialize()));
+  assert.equal(sim.drivers[2].lap, 6);
 });
 
 test('Nama pemain online tidak bisa membawa HTML ke HUD', () => {
