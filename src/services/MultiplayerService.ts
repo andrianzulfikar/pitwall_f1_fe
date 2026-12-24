@@ -1,6 +1,7 @@
 import { Client, Room } from 'colyseus.js';
+import { cleanPlayerName } from '../core/config';
 import { logger } from '../core/logger';
-import { ErsMode, PaceMode, PitState, RaceSimulation, TyreCompound } from '../engine/RaceSimulation';
+import { ErsMode, PaceMode, PIT_STOP_DURATION_SEC, PitState, RaceSimulation, TyreCompound } from '../engine/RaceSimulation';
 
 export type OnlineRole = 'offline' | 'player' | 'spectator';
 
@@ -31,6 +32,8 @@ export interface LobbyRoomInfo {
   started?: boolean;
   /** Waktu server (ms) saat host menekan Mulai Balapan. */
   startedAt?: number;
+  /** Jumlah lap pilihan host (LobbyFn BE 0.0.6+; kosong dari BE lama). */
+  totalLaps?: number;
 }
 
 export interface LobbyInvite {
@@ -45,6 +48,7 @@ export interface ConnectRoomOptions {
   roomId?: string;
   circuitId?: string;
   createNew?: boolean;
+  totalLaps?: number;
 }
 
 interface RemoteCarData {
@@ -262,7 +266,8 @@ export class MultiplayerService {
     this.lobbyRoom?.send('set_profile', { name });
   }
 
-  public registerHostedRoom(roomCode: string, roomId: string, circuitId: string, players = 1, started = false): void {
+  /** Simpan/perbarui room di LobbyFn. Dipanggil host dan juga tamu saat balapan dimulai, jadi `totalLaps` wajib lap milik room. */
+  public registerHostedRoom(roomCode: string, roomId: string, circuitId: string, players: number, started: boolean, totalLaps: number): void {
     this.currentRoomCode = roomCode;
     this.currentRoomId = roomId;
     this.httpCircuitId = circuitId;
@@ -275,6 +280,7 @@ export class MultiplayerService {
         circuitId,
         players,
         started,
+        totalLaps,
       }).then(() => this.pollHttpLobby());
       return;
     }
@@ -365,7 +371,7 @@ export class MultiplayerService {
             tyreCompound: myDriver.tyreCompound,
             carColor: getMyCarColor?.() || '#10b981',
             pitState: myDriver.pitState,
-            pitT: myDriver.pitT,
+            pitT: sim.toSharedPitT(myDriver),
           }),
         });
         if (!res.ok) return;
@@ -409,10 +415,14 @@ export class MultiplayerService {
         }
 
         const usedDriverIds = new Set<number>([myDriver.id, ...this.httpPeerSlots.values()]);
+        const teamOf = (id: number) => sim.drivers.find((d) => d.id === id)?.teamIndex;
         for (const peer of remotePeers) {
           let slotDriverId = this.httpPeerSlots.get(peer.sessionId);
           if (!slotDriverId) {
-            const candidate = sim.drivers.find((d) => !usedDriverIds.has(d.id) && !d.isPlayer);
+            // Utamakan tim yang belum dipakai pemain lain, supaya tiap pemain punya gedung pit sendiri
+            const usedTeams = new Set(Array.from(usedDriverIds, teamOf));
+            const free = sim.drivers.filter((d) => !usedDriverIds.has(d.id) && !d.isPlayer);
+            const candidate = free.find((d) => !usedTeams.has(d.teamIndex)) ?? free[0];
             if (!candidate) continue;
             slotDriverId = candidate.id;
             this.httpPeerSlots.set(peer.sessionId, slotDriverId);
@@ -423,6 +433,10 @@ export class MultiplayerService {
           if (!drv.isRemotePeer) {
             drv.trackT = peer.trackT;
             drv.laneOffset = peer.laneOffset;
+            // Mobil AI yang diambil alih mungkin sedang jatuh dari jalan layang
+            drv.fallDrop = 0;
+            drv.fallVelocity = 0;
+            drv.fallTimer = 0;
           }
           drv.isRemotePeer = true;
           // Dead reckoning: data peer sudah berumur (interval kirim + jaringan); proyeksikan ke posisi sekarang
@@ -434,8 +448,10 @@ export class MultiplayerService {
           drv.lap = peer.lap;
           drv.totalProgress = peer.totalProgress + ahead;
           const pitState = (['track', 'pit_in', 'pit_box', 'pit_out'].includes(peer.pitState ?? '') ? peer.pitState : 'track') as PitState;
+          const peerPitT = sim.fromSharedPitT(drv, peer.pitT ?? 0);
           if (pitState !== drv.pitState) {
-            drv.pitT = peer.pitT ?? 0;
+            drv.pitT = peerPitT;
+            if (pitState === 'pit_box') drv.pitTimer = PIT_STOP_DURATION_SEC;
             // Baru keluar pit: langsung di posisi trek peer (bukan meluncur dari posisi masuk pit)
             if (pitState === 'track') {
               drv.trackT = drv.targetTrackT;
@@ -443,9 +459,9 @@ export class MultiplayerService {
             }
           }
           drv.pitState = pitState;
-          drv.targetPitT = peer.pitT ?? 0;
+          drv.targetPitT = peerPitT;
           drv.tyreCompound = (['S', 'M', 'H', 'I', 'W'].includes(peer.tyreCompound) ? peer.tyreCompound : 'M') as TyreCompound;
-          drv.fullName = peer.name;
+          drv.fullName = cleanPlayerName(peer.name) || 'Driver';
           drv.code = peer.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'PLR';
           if (peer.carColor) {
             onPeerColor?.(drv.id, peer.carColor);
@@ -489,7 +505,7 @@ export class MultiplayerService {
     if (opts?.roomId) {
       this.room = await this.client.joinById(opts.roomId, { mode, circuitId: opts.circuitId });
     } else if (opts?.createNew) {
-      this.room = await this.client.create('monza_race', { mode, circuitId: opts.circuitId });
+      this.room = await this.client.create('monza_race', { mode, circuitId: opts.circuitId, totalLaps: opts.totalLaps });
     } else {
       this.room = await this.client.joinOrCreate('monza_race', { mode, circuitId: opts?.circuitId });
     }
@@ -504,8 +520,9 @@ export class MultiplayerService {
     });
 
     let isFirstSync = true;
-    this.room.onStateChange((state: { cars?: Iterable<RemoteCarData>; activePlayers?: number; spectators?: number }) => {
+    this.room.onStateChange((state: { cars?: Iterable<RemoteCarData>; totalLaps?: number; activePlayers?: number; spectators?: number }) => {
       if (!state.cars) return;
+      if (state.totalLaps) sim.setTotalLaps(state.totalLaps);
       for (const rc of state.cars) {
         const local = sim.drivers.find((d) => d.id === rc.id);
         if (!local) continue;
@@ -513,10 +530,10 @@ export class MultiplayerService {
         const prevPitState = local.pitState;
         local.lap = rc.lap;
         local.targetTrackT = rc.trackT;
-        local.targetPitT = rc.pitT;
+        local.targetPitT = sim.fromSharedPitT(local, rc.pitT);
         if (isFirstSync || prevPitState !== rc.pitState) {
           local.trackT = rc.trackT;
-          local.pitT = rc.pitT;
+          local.pitT = local.targetPitT;
         }
         local.totalProgress = rc.totalProgress;
         local.speedKmh = rc.speedKmh;

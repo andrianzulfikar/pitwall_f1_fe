@@ -45,15 +45,46 @@ html, body, #app {
 }
 .top-bar::-webkit-scrollbar { height: 4px; }
 .top-bar::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 4px; }
-.brand, .camera-group, .zoom-group, .perf-group { flex-shrink: 0; }
-
-.brand { display: flex; align-items: center; gap: 8px; }
+/* Kelompok kontrol bar atas: dipisah garis tipis, tiap kelompok satu fungsi */
+.bar-group { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.bar-group + .bar-group { padding-left: 10px; border-left: 1px solid rgba(148, 163, 184, 0.22); }
+.bar-end { margin-left: auto; }
+.top-bar button, .top-bar select { touch-action: manipulation; }
+.top-bar :focus-visible, .lang-opt:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
 .brand-dot { width: 9px; height: 9px; border-radius: 50%; background: #10b981; box-shadow: 0 0 8px #10b981; }
 .brand-name { font-weight: 800; letter-spacing: 0.08em; font-size: 13px; }
 .circuit-label { font-size: 12px; color: #94a3b8; padding-left: 6px; border-left: 1px solid rgba(148, 163, 184, 0.25); }
 .lap-pill { font-size: 12px; font-weight: 700; color: #f8fafc; background: #1e293b; padding: 3px 8px; border-radius: 6px; font-variant-numeric: tabular-nums; }
 
-.camera-group, .zoom-group, .perf-group { display: flex; align-items: center; gap: 5px; }
+
+.lang-switch { display: inline-flex; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 8px; overflow: hidden; }
+.lang-opt { background: #1e293b; color: #94a3b8; border: 0; padding: 4px 10px; font-size: 11.5px; font-weight: 800; cursor: pointer; }
+.lang-opt[aria-pressed='true'] { background: #10b981; color: #06120e; }
+
+/* Popover (top layer): bar atas memakai overflow + backdrop-filter, panel fixed di dalamnya akan terpotong */
+.more-panel:popover-open { display: flex; }
+.more-panel {
+  position: fixed;
+  inset: 66px 10px auto auto;
+  margin: 0;
+  max-height: calc(100dvh - 76px);
+  overflow-y: auto;
+  color: #e2e8f0;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: rgba(11, 17, 32, 0.96);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 12px;
+  z-index: 30;
+}
+.more-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+@media (pointer: coarse) {
+  .top-bar .icon-btn, .top-bar select, .lang-opt { min-height: 38px; padding-left: 10px; padding-right: 10px; }
+  .more-panel .icon-btn, .more-panel select { min-height: 44px; min-width: 44px; }
+  .bar-group { gap: 8px; }
+}
 
 .cam-btn, .icon-btn, select, .speed-btn, .hud-btn {
   background: #1e293b;
@@ -835,17 +866,6 @@ body.force-touch .touch-controls {
   animation: pitAlertPulse 1.1s ease-in-out infinite alternate;
 }
 .pit-alert-banner.hidden { display: none; }
-.pit-alert-btn {
-  background: #ef4444;
-  color: #ffffff;
-  border: 1px solid #fca5a5;
-  border-radius: 8px;
-  padding: 5px 12px;
-  font-size: 11.5px;
-  font-weight: 800;
-  cursor: pointer;
-}
-.pit-alert-btn:hover { background: #dc2626; }
 @keyframes pitAlertPulse {
   from { box-shadow: 0 0 12px rgba(239, 68, 68, 0.4); }
   to { box-shadow: 0 0 26px rgba(239, 68, 68, 0.9); }
@@ -871,3 +891,5 @@ body.force-touch .touch-controls {
   top: 14px;
   right: 14px;
 }
+
+.lap-select { margin-top: 4px; }

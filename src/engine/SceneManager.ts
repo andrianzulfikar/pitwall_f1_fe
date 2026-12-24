@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { CameraPreset, QUALITY_PRESETS, QualityPreset, TimeOfDay, TYRE_COLORS } from '../core/config';
+import { CameraPreset, F1_TEAMS, QUALITY_PRESETS, QualityPreset, TimeOfDay, TYRE_COLORS } from '../core/config';
 
 /** Langit & cahaya per waktu (kering); hujan menggelapkan langit. */
 const TIME_OF_DAY: Record<TimeOfDay, { sky: number; wetSky: number; hemi: number; hemiI: number; sun: number; sunI: number; sunPos: [number, number, number] }> = {
@@ -12,10 +12,18 @@ const TIME_OF_DAY: Record<TimeOfDay, { sky: number; wetSky: number; hemi: number
 const CHASE_BACK_M = 7.5;
 const CHASE_UP_M = 2.6;
 const CHASE_LOOK_AHEAD_M = 8;
+/** Setengah lebar (sampai sisi luar roda) & setengah panjang mobil (m): saat mobil terguling/terjungkal,
+ * mobil diangkat sebesar proyeksi ini supaya ujung bodi tidak menembus tanah. */
+const CAR_HALF_WIDTH_M = 1.2;
+const CAR_HALF_LENGTH_M = 2.85;
+/** Tinggi mobil sampai sayap belakang (m): saat terbalik, atap/sayap ada di bawah titik putar. */
+const CAR_HEIGHT_M = 1.2;
 import { logger } from '../core/logger';
 import { buildCircuit, BuiltCircuit, drawLivery, liveryFor } from './CircuitBuilder';
 import { CIRCUITS, CircuitId } from './circuits';
-import { RaceSimulation, TyreCompound } from './RaceSimulation';
+import { pitCarPosition, PIT_QUEUE_M } from './PitBays';
+import { PitCrew } from './PitCrew';
+import { DriverState, RaceSimulation, TyreCompound } from './RaceSimulation';
 
 export interface PerfStats {
   fps: number;
@@ -34,6 +42,7 @@ export class SceneManager {
   private readonly controls: OrbitControls;
   private renderer: THREE.WebGLRenderer;
   private circuit: BuiltCircuit;
+  private pitCrews: PitCrew[] = [];
   private simulation: RaceSimulation;
   private quality: QualityPreset;
   private currentCircuitId: CircuitId = 'monza';
@@ -132,6 +141,7 @@ export class SceneManager {
     this.simulation.trackHalfWidth = CIRCUITS[this.currentCircuitId].trackWidth * 0.5;
     this.simulation.worldTrackLengthMeters = Math.max(350, this.circuit.trackCurve.getLength() * 0.65);
     this.scene.add(this.circuit.group);
+    this.buildPitCrew();
 
     // Setup pooled crash sparks
     const sparkGeo = new THREE.BoxGeometry(0.45, 0.45, 0.45);
@@ -215,9 +225,31 @@ export class SceneManager {
     }
   }
 
-  /** Kirim kelengkungan trek + posisi pintu masuk/keluar pit lane (dari geometri asli) ke simulasi. */
+  /** Kru pit ikut grup sirkuit, jadi ikut dibuang saat sirkuit diganti. */
+  private buildPitCrew(): void {
+    const { pitCurve, pitLayout, disposables, group } = this.circuit;
+    this.pitCrews = pitLayout.bays.map(({ boxT }, team) => {
+      const pos = pitCarPosition(pitCurve, pitLayout, team, boxT, new THREE.Vector3());
+      const tangent = pitCurve.getTangentAt(boxT).normalize();
+      const crew = new PitCrew(team, boxT, pos, tangent, F1_TEAMS[team].color, disposables);
+      group.add(crew.root);
+      return crew;
+    });
+  }
+
+  /** Tinggi permukaan trek per sampel lap (sama dengan pita aspal: min 0,2 m) untuk pagar & jatuh di simulasi. */
+  private computeTrackElevation(count = 800): number[] {
+    const out: number[] = new Array(count);
+    for (let i = 0; i < count; i++) {
+      out[i] = Math.max(0.2, this.circuit.trackCurve.getPointAt(i / count, this._pos).y);
+    }
+    return out;
+  }
+
+  /** Kirim kelengkungan & elevasi trek + posisi pintu masuk/keluar pit lane (dari geometri asli) ke simulasi. */
   private applyTrackGeometryToSim(): void {
     this.simulation.setTrackCurvature(this.computeTrackCurvature());
+    this.simulation.setTrackElevation(this.computeTrackElevation());
     const pit = this.circuit.pitCurve;
     this.simulation.pitEntryT = this.closestTrackT(pit.getPointAt(0));
     this.simulation.pitExitT = this.closestTrackT(pit.getPointAt(1));
@@ -229,6 +261,8 @@ export class SceneManager {
     this.simulation.pitExitLaneOffset = exitPt.sub(this._pos).dot(this._right);
     // Skala jarak sama dengan worldTrackLengthMeters (0.65 × panjang dunia)
     this.simulation.pitLaneLengthMeters = pit.getLength() * 0.65;
+    this.simulation.pitBoxTs = this.circuit.pitLayout.bays.map((b) => b.boxT);
+    this.simulation.pitQueueT = PIT_QUEUE_M / this.circuit.pitLayout.lengthM;
   }
 
   private closestTrackT(p: THREE.Vector3): number {
@@ -275,7 +309,7 @@ export class SceneManager {
     this.circuit = buildCircuit(circuitId, QUALITY_PRESETS[this.quality].treeCount);
     this.syncLiveryNumbers();
     this.scene.add(this.circuit.group);
-    this.simulation.totalLaps = CIRCUITS[circuitId].totalLaps ?? 53;
+    this.buildPitCrew();
     this.simulation.circuitLengthMeters = CIRCUITS[circuitId].lengthMeters;
     this.simulation.trackHalfWidth = CIRCUITS[circuitId].trackWidth * 0.5;
     this.simulation.worldTrackLengthMeters = Math.max(350, this.circuit.trackCurve.getLength() * 0.65);
@@ -351,6 +385,17 @@ export class SceneManager {
       const { centerX, centerZ, span } = this.circuit.bounds;
       this._camTargetLook.set(centerX, 0, centerZ);
       this._camTargetPos.set(centerX, span * 0.82, centerZ + span * 0.65);
+      this.isTransitioning = true;
+      return;
+    }
+
+    if (preset === 'pit') {
+      // Dari sisi pit wall, setinggi di bawah atap teluk: melihat teluk tim mobil yang difokus
+      const { pitLayout } = this.circuit;
+      const team = this.simulation.drivers.find((d) => d.id === this.focusDriverId)?.teamIndex ?? 0;
+      const x = pitLayout.bays[team].x;
+      this._camTargetPos.set(x - 11, 4.4, pitLayout.laneZ - 3);
+      this._camTargetLook.set(x, 1, pitLayout.laneZ + pitLayout.bayOffsetM);
       this.isTransitioning = true;
       return;
     }
@@ -495,25 +540,37 @@ export class SceneManager {
       this.circuit.safetyCar.lookAt(this._lookTarget);
     }
 
+    const crewFrames = this.pitCrews.map((c) => c.update(this.simulation.drivers));
+
     for (let i = 0; i < this.circuit.cars.length; i++) {
       const car = this.circuit.cars[i];
       const driver = this.simulation.drivers[i];
       if (!driver) continue;
+      const crewFrame = crewFrames[driver.teamIndex] ?? null;
+      const crewServing = crewFrame !== null && this.pitCrews[driver.teamIndex].servedId === driver.id;
 
       if (driver.pitState !== 'track') {
-        pitCurve.getPointAt(Math.min(1, Math.max(0, driver.pitT)), this._pos);
-        pitCurve.getTangentAt(Math.min(1, Math.max(0, driver.pitT)), this._tangent).normalize();
-        const pitLift =
-          driver.pitState === 'pit_box'
-            ? Math.sin(Math.max(0, Math.min(1, 1 - driver.pitTimer / 2.6)) * Math.PI) * 0.42
-            : 0;
-        car.mesh.position.set(this._pos.x, Math.max(0.2, this._pos.y) + pitLift, this._pos.z);
+        // Hidung mengikuti jalur melipir ke/dari teluk tim (selisih dua titik di jalur)
+        const { pitLayout } = this.circuit;
+        const eps = 0.5 / pitLayout.lengthM;
+        pitCarPosition(pitCurve, pitLayout, driver.teamIndex, driver.pitT - eps, this._pos);
+        pitCarPosition(pitCurve, pitLayout, driver.teamIndex, driver.pitT + eps, this._tangent).sub(this._pos).normalize();
+        pitCarPosition(pitCurve, pitLayout, driver.teamIndex, driver.pitT, this._pos);
+        // Diangkat jack kru pit saat diservis di box
+        const jackLift = crewServing && driver.pitState === 'pit_box' ? PitCrew.liftMeters(crewFrame) : 0;
+        car.mesh.position.set(this._pos.x, Math.max(0.2, this._pos.y) + jackLift, this._pos.z);
+        if (crewServing) {
+          // Pilihan ban berikutnya hanya berlaku selama servis; pemain lain tidak mengirim pilihan bannya
+          const fittingNew = driver.pitState === 'pit_box' && crewFrame.newCompoundShown && !driver.isRemotePeer;
+          this.circuit.setCarTyreColor(driver.id, TYRE_COLORS[fittingNew ? driver.nextTyre : driver.tyreCompound]);
+        }
       } else {
         trackCurve.getPointAt(driver.trackT, this._pos);
         trackCurve.getTangentAt(driver.trackT, this._tangent).normalize();
         this._right.crossVectors(this._tangent, this._up).normalize();
         car.mesh.position.copy(this._pos).addScaledVector(this._right, driver.laneOffset);
-        car.mesh.position.y = Math.max(0.2, car.mesh.position.y) + driver.airHeight;
+        car.mesh.position.y =
+          Math.max(0.2, car.mesh.position.y) + driver.airHeight - driver.fallDrop + SceneManager.tiltLift(driver);
       }
 
       this._lookTarget.copy(car.mesh.position).sub(this._tangent);
@@ -537,10 +594,12 @@ export class SceneManager {
       }
       const wheelsByKey = car.mesh.userData.wheelsByKey as Record<'fl' | 'fr' | 'rl' | 'rr', THREE.Group> | undefined;
       if (wheelsByKey) {
-        wheelsByKey.fl.visible = driver.detachedWheel !== 'fl';
-        wheelsByKey.fr.visible = driver.detachedWheel !== 'fr';
-        wheelsByKey.rl.visible = driver.detachedWheel !== 'rl';
-        wheelsByKey.rr.visible = driver.detachedWheel !== 'rr';
+        // Selama kru melepas & memasang ban, roda di mobil disembunyikan (ban dibawa kru)
+        const wheelsOff = crewServing && driver.pitState === 'pit_box' && !crewFrame.wheelOnCar;
+        wheelsByKey.fl.visible = !wheelsOff && driver.detachedWheel !== 'fl';
+        wheelsByKey.fr.visible = !wheelsOff && driver.detachedWheel !== 'fr';
+        wheelsByKey.rl.visible = !wheelsOff && driver.detachedWheel !== 'rl';
+        wheelsByKey.rr.visible = !wheelsOff && driver.detachedWheel !== 'rr';
       }
       const prevDet = this.prevDetachedState.get(driver.id) ?? 'none';
       if (prevDet === 'none' && driver.detachedWheel !== 'none') {
@@ -561,10 +620,7 @@ export class SceneManager {
       // Lampu merah belakang berkedip saat rusak / integrity mewajibkan masuk pit
       const rearWarnLight = car.mesh.userData.rearWarnLight as THREE.Mesh | undefined;
       if (rearWarnLight) {
-        const needsPit =
-          (driver.bodyDamage * 0.7 + (driver.detachedWheel !== 'none' ? 0.35 : 0)) >= 0.45 ||
-          driver.detachedWheel !== 'none';
-        rearWarnLight.visible = needsPit && Math.floor(performance.now() / 160) % 2 === 0;
+        rearWarnLight.visible = RaceSimulation.mustPit(driver) && Math.floor(performance.now() / 160) % 2 === 0;
       }
 
       // Label nama 3 huruf di belakang mobil khusus USER ONLINE lain (membedakan dari AI)
@@ -609,27 +665,34 @@ export class SceneManager {
         peerTag.visible = false;
       }
 
-      // Efek roda berputar (spin) & roda depan belok kanan/kiri (+ animasi ganti ban di pit)
+      // Efek roda berputar (spin) & roda depan belok kanan/kiri (diam di pit box)
       const spinners = car.mesh.userData.wheelSpinners as THREE.Group[] | undefined;
       if (spinners) {
-        const spinDelta =
-          driver.pitState === 'pit_box' ? 14 * dt : (driver.speedKmh / 3.6 / 0.38) * dt;
+        const spinDelta = (driver.speedKmh / 3.6 / 0.38) * dt;
         for (const sp of spinners) sp.rotation.x -= spinDelta;
       }
       const pivots = car.mesh.userData.frontPivots as THREE.Group[] | undefined;
       if (pivots) {
         const isManual = this.simulation.manualDriveEnabled && driver.id === this.simulation.manualDriverId;
-        const targetSteer =
-          driver.pitState === 'pit_box'
-            ? Math.sin(performance.now() * 0.015) * 0.25
-            : isManual
-              ? -this.simulation.manualSteer * 0.42
-              : 0;
+        const targetSteer = isManual && driver.pitState === 'track' ? -this.simulation.manualSteer * 0.42 : 0;
         for (const pv of pivots) {
           pv.rotation.y += (targetSteer - pv.rotation.y) * Math.min(1, dt * 14);
         }
       }
     }
+  }
+
+
+  /** Angkat mobil yang terguling/terjungkal agar ujung bodi tetap di atas permukaan (dulu menembus tanah). */
+  private static tiltLift(driver: DriverState): number {
+    // Titik terendah bodi yang diputar θ: setengah lebar·|sin θ| + tinggi·max(0, -cos θ) (mobil terbalik)
+    const r = driver.rollAngle;
+    const p = driver.pitchAngle;
+    return (
+      CAR_HALF_WIDTH_M * Math.abs(Math.sin(r)) +
+      CAR_HALF_LENGTH_M * Math.abs(Math.sin(p)) +
+      CAR_HEIGHT_M * Math.max(0, -Math.cos(r), -Math.cos(p))
+    );
   }
 
   private updateCrashSparks(dt: number): void {

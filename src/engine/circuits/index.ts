@@ -30,7 +30,7 @@ export interface CircuitConfig {
   harborWater?: boolean;
   mainSpline: number[][];
   pitSpline: number[][];
-  cameras: Record<'wide' | 'line' | 'pit' | 'paddock' | 'circuit', CircuitCameraPreset>;
+  cameras: Record<'wide' | 'line' | 'paddock' | 'circuit', CircuitCameraPreset>;
 }
 
 export const CIRCUITS: Record<CircuitId, CircuitConfig> = {

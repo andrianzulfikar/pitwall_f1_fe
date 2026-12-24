@@ -28,7 +28,11 @@ const EN: Record<string, string> = {
   'Sore': 'Evening',
   'Malam': 'Night',
   'Toggle Hujan': 'Turn rain on or off',
-  'Gabung balapan live online': 'Join a live online race',
+  'Buat atau gabung room untuk balapan dengan pemain lain': 'Create or join a room to race other players',
+  'Mobil pengaman: semua mobil melambat sementara': 'Safety car: every car slows down for a while',
+  'Safety Car masuk trek. Semua mobil melambat sampai tombol Safety Car ditekan lagi.':
+    'Safety Car on track. Every car slows down until you press Safety Car again.',
+  'Safety Car keluar. Balapan kembali ke kecepatan penuh.': 'Safety Car is in. Racing resumes at full speed.',
   'Tonton balapan live': 'Watch a live race',
   'Status Controller PS4 Bluetooth/USB': 'PS4 controller status (Bluetooth or USB)',
   'Ganti bahasa': 'Change language',
@@ -58,21 +62,41 @@ const EN: Record<string, string> = {
   'Turunkan Pace': 'Lower pace',
   'Naikkan Pace': 'Raise pace',
   'Mode ERS': 'ERS mode',
-  'Masuk Pit Stop': 'Box for a pit stop',
+  'Masuk Pit Stop': 'Pit stop',
   'Turun Gigi': 'Shift down',
   'Naik Gigi': 'Shift up',
   'Rem': 'Brake',
   'REM': 'BRAKE',
+  'GAS': 'THROTTLE',
+  'Gas': 'Throttle',
+
+  // Kelompok bar atas & menu
+  'Balapan': 'Race',
+  'Kemudi': 'Driving',
+  'Tampilan': 'View',
+  'Kondisi Trek': 'Track conditions',
+  'Lainnya': 'More',
+  'Jumlah Lap': 'Laps',
+  'Tim {n}': 'Team {n}',
+
+  // Panel tim, spion & pit
+  'Kiri': 'Left',
+  'Kanan': 'Right',
+  'Tengah': 'Centre',
+  'DI PIT': 'IN PIT',
+  'PIT WAJIB': 'PIT REQUIRED',
+  'BATAL PIT': 'CANCEL PIT',
+  'MASUK PIT ({tyre})': 'PIT ({tyre})',
 
   // Pesan radio & peringatan
-  'DualShock 4 terhubung! L1/R1 pilih mobil, D-Pad atur Pace/ERS, X untuk Box.':
-    'DualShock 4 connected. L1/R1 switches car, the D-pad sets pace and ERS, X boxes.',
+  'DualShock 4 terhubung! L1/R1 pilih mobil, D-Pad atur Pace/ERS, X untuk masuk pit.':
+    'DualShock 4 connected. L1/R1 switches car, the D-pad sets pace and ERS, X calls a pit stop.',
   'Controller PS4 terputus.': 'PS4 controller disconnected.',
   'Menuju Pit Otomatis': 'Heading to the pits automatically',
   'Progres balapan tersimpan di browser.': 'Race progress saved in this browser.',
   'Belum ada data simpanan yang valid.': 'No valid saved race yet.',
-  'BAN LEPAS! Masuk pit untuk ganti ban & perbaikan!': 'Wheel off! Pit for new tyres and repairs.',
-  'INTEGRITY {pct}%! Masuk pit untuk perbaikan body.': 'Integrity {pct}%! Pit to fix the bodywork.',
+  'Ban lepas! Mobil masuk pit otomatis untuk ganti ban.': 'Wheel off! The car is pitting automatically for new tyres.',
+  'Integritas {pct}%! Mobil masuk pit otomatis untuk perbaikan.': 'Integrity {pct}%! The car is pitting automatically for repairs.',
   '{rooms} Room Aktif · {users} Online': '{rooms} active rooms · {users} online',
 
   // Lobi online
@@ -86,6 +110,11 @@ const EN: Record<string, string> = {
   'Terima & Gabung': 'Accept and join',
   'Tolak': 'Decline',
   'Anda': 'You',
+  'Pemain': 'Player',
+  'Terhubung ({users} online · {rooms} room aktif)': 'Connected ({users} online · {rooms} active rooms)',
+  '{n} lap': '{n} laps',
+  '{players}/{max} tim': '{players}/{max} teams',
+  'Jumlah lap diatur host': 'The host sets the number of laps',
   'mengundang Anda balapan di': 'invited you to race at',
   'Room aktif:': 'Active room:',
   '· Menunggu host memulai balapan...': '· Waiting for the host to start...',

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { F1_TEAMS, TYRE_COLORS } from '../core/config';
 import { CIRCUITS, CircuitBounds, CircuitId } from './circuits';
-import { buildPitAndPaddockDetails, buildTrackBridges, buildTracksideStructures } from './TracksideBuildings';
+import { buildPitCurve, buildPitLayout, PIT_BAY_SPACING_M, PitLayout } from './PitBays';
+import { buildPitAndPaddockDetails, buildTeamPitBuildings, buildTrackBridges, buildTracksideStructures } from './TracksideBuildings';
 
 export interface CarUnit {
   id: number;
@@ -17,6 +18,7 @@ export interface BuiltCircuit {
   group: THREE.Group;
   trackCurve: THREE.CatmullRomCurve3;
   pitCurve: THREE.CatmullRomCurve3;
+  pitLayout: PitLayout;
   cars: CarUnit[];
   safetyCar: THREE.Group;
   asphaltMat: THREE.MeshLambertMaterial;
@@ -450,7 +452,7 @@ function createSafetyCar(disposables: Array<{ dispose: () => void }>): THREE.Gro
  * Menyembunyikan bangunan (Mesh / instance) yang menimpa aspal: dicek jarak XZ ke titik trek
  * plus tumpang-tindih tinggi, jadi gantry di atas trek & jalan di bawah jembatan tetap aman.
  */
-export function removeStructuresOnTrack(objects: THREE.Object3D[], trackCurve: THREE.CatmullRomCurve3, clearance: number): void {
+export function removeStructuresOnTrack(objects: THREE.Object3D[], trackCurve: THREE.Curve<THREE.Vector3>, clearance: number): void {
   const pts = trackCurve.getSpacedPoints(Math.ceil(trackCurve.getLength() / 3));
   const r2 = clearance * clearance;
   const box = new THREE.Box3();
@@ -587,16 +589,8 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
 
   // Pit lane (~320m panjang realistis di sisi garis start)
   const pitScale = Math.min(scale, 3.2);
-  const pitPts = data.pitSpline.map(
-    ([x, y, z]) => new THREE.Vector3(x * pitScale, y * 2.5, (z - 20) * 1.3 + 20)
-  );
-  // Ujung masuk & keluar menyatu di lajur sisi pit, sejajar trek (arah mobil tidak berubah saat pindah jalur)
-  const pitLaneZ = 20 + data.trackWidth * 0.5 - 3;
-  const pitStart = pitPts[0].setZ(pitLaneZ);
-  const pitEnd = pitPts[pitPts.length - 1].setZ(pitLaneZ);
-  pitPts.unshift(pitStart.clone().setX(pitStart.x - 40));
-  pitPts.push(pitEnd.clone().setX(pitEnd.x + 40));
-  const pitCurve = new THREE.CatmullRomCurve3(pitPts, false);
+  const { curve: pitCurve, straightStart, straightEnd } = buildPitCurve(data, pitScale);
+  const pitLayout = buildPitLayout(pitCurve, straightStart, straightEnd, data.pitWidth, F1_TEAMS.length);
   const pitGeo = createRibbonGeometry(pitCurve, 60, data.pitWidth, 0.085);
   const pitMesh = new THREE.Mesh(pitGeo, asphaltMat);
   group.add(pitMesh);
@@ -685,29 +679,13 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
   disposables.push(gridFrontGeo, gridSideGeo, gridMat);
 
   const firstStructureIdx = group.children.length;
-  // 4. 10 Team Garages (atap berwarna per tim) + Pit Wall
-  const garageBodyGeo = new THREE.BoxGeometry(8.5, 3.8, 7.2);
-  const garageRoofGeo = new THREE.BoxGeometry(9.0, 0.5, 7.6);
-  const garageWallMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, flatShading: true });
-  disposables.push(garageBodyGeo, garageRoofGeo, garageWallMat);
-
-  F1_TEAMS.forEach((team, idx) => {
-    const xPos = -48 + idx * 9.8;
-    const body = new THREE.Mesh(garageBodyGeo, garageWallMat);
-    body.position.set(xPos, 1.9, 43.5);
-    const roofMat = new THREE.MeshLambertMaterial({ color: team.roofColor, flatShading: true });
-    const roof = new THREE.Mesh(garageRoofGeo, roofMat);
-    roof.position.set(xPos, 4.05, 43.5);
-    group.add(body, roof);
-    disposables.push(roofMat);
-  });
-
-  // Pit wall
-  const pitWallGeo = new THREE.BoxGeometry(96, 1.1, 0.8);
+  // 4. Gedung pit per tim (terpisah dari jalan pit) + Pit Wall
+  buildTeamPitBuildings(group, pitLayout, data.pitWidth, disposables);
+  const pitWallGeo = new THREE.BoxGeometry(F1_TEAMS.length * PIT_BAY_SPACING_M, 1.1, 0.8);
   const pitWallMat = new THREE.MeshLambertMaterial({ color: 0x1e293b, flatShading: true });
   const pitWall = new THREE.Mesh(pitWallGeo, pitWallMat);
   // Di antara tepi trek & pit lane (dulu di atas aspal trek)
-  pitWall.position.set(-4, 0.55, 20 + data.trackWidth * 0.5 + 0.4);
+  pitWall.position.set(pitLayout.centerX, 0.55, 20 + data.trackWidth * 0.5 + 0.4);
   group.add(pitWall);
   disposables.push(pitWallGeo, pitWallMat);
 
@@ -720,7 +698,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
       flatShading: true,
     });
     const tent = new THREE.Mesh(tentGeo, tMat);
-    tent.position.set(-42 + i * 11, 1.6, 52 + (i % 2) * 6);
+    tent.position.set(-42 + i * 11, 1.6, 71.5);
     group.add(tent);
     disposables.push(tMat);
   }
@@ -735,8 +713,23 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
   disposables.push(standGeo, standMat);
 
   // 6a. Detail Bangunan Pit, Paddock, Bangunan Lintasan, & Jembatan Overpass
-  buildPitAndPaddockDetails(group, disposables);
+  buildPitAndPaddockDetails(group, pitLayout.bays[pitLayout.bays.length - 1].x, disposables);
+  const firstTracksideIdx = group.children.length;
   buildTracksideStructures(group, trackCurve, data, bounds, disposables);
+  // Tiang lampu, tribun & vila lintasan tidak boleh berdiri di jalan pit atau di deretan gedung pit
+  const trackside = group.children.slice(firstTracksideIdx);
+  removeStructuresOnTrack(trackside, pitCurve, data.pitWidth / 2 + 0.5);
+  // Setinggi 4 m: atap tribun yang melayang di atas gedung pit ikut tersaring
+  const bayRowZ = pitLayout.laneZ + pitLayout.bayOffsetM + 2;
+  const halfRow = (F1_TEAMS.length * PIT_BAY_SPACING_M) / 2;
+  removeStructuresOnTrack(
+    trackside,
+    new THREE.LineCurve3(
+      new THREE.Vector3(pitLayout.centerX - halfRow, 4, bayRowZ),
+      new THREE.Vector3(pitLayout.centerX + halfRow, 4, bayRowZ)
+    ),
+    8
+  );
   // Sirkuit bersilang (Suzuka angka 8) membuat bangunan yang aman dari satu segmen jatuh di segmen lain
   // Pit wall sengaja menempel di tepi trek, jangan ikut disembunyikan
   removeStructuresOnTrack(group.children.slice(firstStructureIdx).filter((o) => o !== pitWall), trackCurve, data.trackWidth * 0.5 + 1);
@@ -746,7 +739,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
   const treeSamplePts = [...samplePts, ...pitCurve.getPoints(40)];
   const minClearanceSq = 24 * 24;
   const isClearOfTrack = (px: number, pz: number): boolean => {
-    if (px > -90 && px < 90 && pz > -5 && pz < 80) return false;
+    if (px > -180 && px < 180 && pz > -5 && pz < 110) return false;
     for (const pt of treeSamplePts) {
       const dx = px - pt.x;
       const dz = pz - pt.z;
@@ -811,5 +804,5 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
     if (mat) mat.color.setHex(tyreColor);
   };
 
-  return { group, trackCurve, pitCurve, cars, safetyCar, asphaltMat, bounds, setCarTyreColor, disposables };
+  return { group, trackCurve, pitCurve, pitLayout, cars, safetyCar, asphaltMat, bounds, setCarTyreColor, disposables };
 }
