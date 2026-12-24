@@ -10,3 +10,4 @@ deploy.env
 *.key
 *.jks
 .DS_Store
+.claude-flow/

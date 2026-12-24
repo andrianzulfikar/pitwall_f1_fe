@@ -8,6 +8,9 @@ export type SfxName =
   | 'checkered_flag'
   | 'gear_shift'
   | 'brake_screech'
+  | 'kerb_rumble'
+  | 'brake_loop'
+  | 'tyre_squeal'
   | 'ers_boost';
 
 const AUDIO_FILES: Record<SfxName | 'rain_ambience' | 'engine_real', string> = {
@@ -20,6 +23,9 @@ const AUDIO_FILES: Record<SfxName | 'rain_ambience' | 'engine_real', string> = {
   checkered_flag: '/audio/checkered_flag.mp3',
   gear_shift: '/audio/gear_shift.mp3',
   brake_screech: '/audio/brake_screech.mp3',
+  kerb_rumble: '/audio/kerb_rumble.mp3',
+  brake_loop: '/audio/brake_loop.mp3',
+  tyre_squeal: '/audio/tyre_squeal.mp3',
   ers_boost: '/audio/ers_boost.mp3',
 };
 
@@ -54,6 +60,9 @@ export class AudioManager {
   private realEngineGain: GainNode | null = null;
   private rainSource: AudioBufferSourceNode | null = null;
   private rainGain: GainNode | null = null;
+  private brakeLoop: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private squealLoop: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private kerbLoop: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
   private lastGear = 0;
   private lastSpeedKmh = 0;
   private smoothedRpm = 6200;
@@ -114,6 +123,9 @@ export class AudioManager {
       this.engineMasterGain?.gain.setTargetAtTime(0, now, 0.05);
       this.realEngineGain?.gain.setTargetAtTime(0, now, 0.05);
       this.rainGain?.gain.setTargetAtTime(0, now, 0.05);
+      this.brakeLoop?.gain.gain.setTargetAtTime(0, now, 0.05);
+      this.squealLoop?.gain.gain.setTargetAtTime(0, now, 0.05);
+      this.kerbLoop?.gain.gain.setTargetAtTime(0, now, 0.05);
     }
   }
 
@@ -130,7 +142,7 @@ export class AudioManager {
     src.start();
   }
 
-  private createLoopNode(key: 'rain_ambience'): {
+  private createLoopNode(key: SfxName | 'rain_ambience'): {
     source: AudioBufferSourceNode;
     gain: GainNode;
   } | null {
@@ -315,6 +327,28 @@ export class AudioManager {
       this.realEngineGain.gain.setTargetAtTime(realGain, now, isCut ? 0.008 : 0.05);
     }
     return gear;
+  }
+
+  /**
+   * Suara ban kontinu: decit rem (sebanding tekanan rem × kecepatan), decit ban di batas grip,
+   * dan getar kerb (frekuensi mengikuti kecepatan melewati strip merah-putih).
+   */
+  public updateTyres(brake: number, speedKmh: number, gripUsage: number, onKerb: boolean, active: boolean): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const on = this.enabled && active && this.ctx.state === 'running';
+    if (on && !this.brakeLoop) this.brakeLoop = this.createLoopNode('brake_loop');
+    if (on && !this.squealLoop) this.squealLoop = this.createLoopNode('tyre_squeal');
+    if (on && !this.kerbLoop) this.kerbLoop = this.createLoopNode('kerb_rumble');
+    const speedK = Math.min(1, Math.max(0, (speedKmh - 40) / 200));
+    const brakeVol = on && brake > 0.3 && speedKmh > 15 ? Math.min(0.55, brake * (0.25 + speedK * 0.3)) : 0;
+    const squealVol = on && speedKmh > 30 ? Math.min(0.3, Math.max(0, gripUsage - 0.85) * 1.2) : 0;
+    const kerbVol = on && onKerb && speedKmh > 15 ? 0.2 + speedK * 0.25 : 0;
+    this.brakeLoop?.gain.gain.setTargetAtTime(brakeVol, now, brakeVol > 0 ? 0.05 : 0.12);
+    this.squealLoop?.gain.gain.setTargetAtTime(squealVol, now, 0.08);
+    this.kerbLoop?.gain.gain.setTargetAtTime(kerbVol, now, 0.04);
+    // Ritme getar kerb mengikuti kecepatan (sampel direkam ~200 km/h)
+    this.kerbLoop?.source.playbackRate.setTargetAtTime(Math.min(1.4, Math.max(0.6, speedKmh / 200)), now, 0.1);
   }
 
   public updateRain(isRaining: boolean): void {

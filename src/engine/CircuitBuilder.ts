@@ -115,19 +115,149 @@ function createKerbStripeTexture(kerbHex: number, repeatY: number): THREE.Canvas
   return tex;
 }
 
+export type LiveryPattern = 'stripe' | 'chevron' | 'split' | 'pinstripe' | 'arrow';
+const LIVERY_PATTERNS: LiveryPattern[] = ['stripe', 'chevron', 'split', 'pinstripe', 'arrow'];
+const LIVERY_ACCENTS = [0xffffff, 0x0f172a, 0xfacc15, 0xf43f5e, 0x22d3ee];
+const LIVERY_SIZE = 256;
+
+const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
+
+/** Menggambar livery (pola + aksen + nomor) ke kanvas; dipakai ulang saat warna mobil diganti. */
+export function drawLivery(
+  canvas: HTMLCanvasElement,
+  primary: number,
+  secondary: number,
+  accent: number,
+  pattern: LiveryPattern,
+  carNumber: number
+): void {
+  const ctx = canvas.getContext('2d')!;
+  const S = LIVERY_SIZE;
+  ctx.fillStyle = hex(primary);
+  ctx.fillRect(0, 0, S, S);
+  ctx.fillStyle = hex(secondary);
+  ctx.strokeStyle = hex(accent);
+  switch (pattern) {
+    case 'stripe':
+      ctx.fillRect(S * 0.4, 0, S * 0.2, S);
+      ctx.fillStyle = hex(accent);
+      ctx.fillRect(S * 0.37, 0, S * 0.03, S);
+      ctx.fillRect(S * 0.6, 0, S * 0.03, S);
+      break;
+    case 'chevron':
+      for (let y = -S; y < S * 2; y += S * 0.32) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(S / 2, y + S * 0.18);
+        ctx.lineTo(S, y);
+        ctx.lineTo(S, y + S * 0.1);
+        ctx.lineTo(S / 2, y + S * 0.28);
+        ctx.lineTo(0, y + S * 0.1);
+        ctx.fill();
+      }
+      break;
+    case 'split':
+      ctx.beginPath();
+      ctx.moveTo(0, S);
+      ctx.lineTo(S, S * 0.35);
+      ctx.lineTo(S, S);
+      ctx.fill();
+      ctx.lineWidth = S * 0.035;
+      ctx.beginPath();
+      ctx.moveTo(0, S * 0.94);
+      ctx.lineTo(S, S * 0.29);
+      ctx.stroke();
+      break;
+    case 'pinstripe':
+      ctx.lineWidth = S * 0.02;
+      for (let x = S * 0.08; x < S; x += S * 0.16) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, S);
+        ctx.stroke();
+      }
+      ctx.fillRect(0, S * 0.7, S, S * 0.3);
+      break;
+    case 'arrow':
+      ctx.beginPath();
+      ctx.moveTo(S * 0.5, S * 0.05);
+      ctx.lineTo(S * 0.95, S * 0.55);
+      ctx.lineTo(S * 0.7, S * 0.55);
+      ctx.lineTo(S * 0.7, S);
+      ctx.lineTo(S * 0.3, S);
+      ctx.lineTo(S * 0.3, S * 0.55);
+      ctx.lineTo(S * 0.05, S * 0.55);
+      ctx.fill();
+      break;
+  }
+  // Bundaran nomor balap
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(S * 0.5, S * 0.5, S * 0.17, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `900 ${Math.round(S * 0.2)}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(carNumber), S * 0.5, S * 0.51);
+}
+
+/** Livery deterministik per mobil: dua mobil satu tim berbagi pola, beda aksen. */
+export function liveryFor(carIndex: number, teamColor: number, roofColor: number) {
+  const teamIdx = Math.floor(carIndex / 2);
+  return {
+    primary: teamColor,
+    secondary: roofColor,
+    accent: LIVERY_ACCENTS[(teamIdx + (carIndex % 2) * 2) % LIVERY_ACCENTS.length],
+    pattern: LIVERY_PATTERNS[teamIdx % LIVERY_PATTERNS.length],
+  };
+}
+
+/**
+ * Kotak bersegmen di sumbu z yang lebar/tingginya diskalakan per irisan.
+ * t=0 di depan (-z), t=1 di belakang. UV bawaan BoxGeometry tidak diubah.
+ */
+function taperBox(
+  w: number,
+  h: number,
+  d: number,
+  segments: number,
+  profile: (t: number) => { w: number; h: number; dy: number }
+): THREE.BoxGeometry {
+  const geo = new THREE.BoxGeometry(w, h, d, 1, 1, segments);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    // Clamp: pembulatan float bisa memberi t=-1e-17 -> sqrt negatif = NaN (GPU Mali HP layar putih)
+    const p = profile(Math.min(1, Math.max(0, (pos.getZ(i) + d / 2) / d)));
+    pos.setX(i, pos.getX(i) * p.w);
+    pos.setY(i, pos.getY(i) * p.h + p.dy);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
 /**
  * Merakit 1 mobil F1 low-poly prosedural (~300 segitiga) + blob shadow.
  */
 function createLowPolyF1Car(
-  teamColor: number,
+  livery: ReturnType<typeof liveryFor>,
+  carNumber: number,
   tyreColor: number,
   disposables: Array<{ dispose: () => void }>
 ): THREE.Group {
   const car = new THREE.Group();
 
-  const bodyMat = new THREE.MeshLambertMaterial({ color: teamColor, flatShading: true });
+  const liveryCanvas = document.createElement('canvas');
+  liveryCanvas.width = liveryCanvas.height = LIVERY_SIZE;
+  drawLivery(liveryCanvas, livery.primary, livery.secondary, livery.accent, livery.pattern, carNumber);
+  const liveryTex = new THREE.CanvasTexture(liveryCanvas);
+  liveryTex.colorSpace = THREE.SRGBColorSpace;
+  // Warna material = putih (tidak mengubah livery); kerusakan menggelapkannya lewat lerp di SceneManager
+  const bodyMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: liveryTex, flatShading: true });
   car.userData.bodyMat = bodyMat;
-  car.userData.baseColor = new THREE.Color(teamColor);
+  car.userData.baseColor = new THREE.Color(0xffffff);
+  car.userData.livery = { ...livery, carNumber, canvas: liveryCanvas, texture: liveryTex };
+  disposables.push(liveryTex);
   const darkMat = new THREE.MeshLambertMaterial({ color: 0x1e293b, flatShading: true });
   const tyreMat = new THREE.MeshLambertMaterial({ color: tyreColor, flatShading: true });
   const shadowMat = new THREE.MeshBasicMaterial({
@@ -144,28 +274,71 @@ function createLowPolyF1Car(
   shadow.position.y = 0.05;
   car.add(shadow);
 
-  // Chassis + nose (5.6m x 2.0m FIA 1:1)
-  const chassisGeo = new THREE.BoxGeometry(1.3, 0.5, 4.8);
+  // Chassis + nose (5.6m x 2.0m FIA 1:1): kotak bersegmen yang diruncingkan, UV kotak tetap jadi livery utuh
+  const chassisGeo = taperBox(1.3, 0.5, 4.8, 10, (t) => {
+    // t=0 ujung hidung (depan, -z), t=1 ekor
+    if (t < 0.4) {
+      const k = t / 0.4;
+      return { w: 0.22 + 0.78 * Math.sqrt(k), h: 0.45 + 0.55 * k, dy: -0.12 * (1 - k) };
+    }
+    if (t > 0.72) {
+      const k = (t - 0.72) / 0.28;
+      return { w: 1 - 0.45 * k, h: 1 - 0.3 * k, dy: -0.05 * k };
+    }
+    return { w: 1, h: 1, dy: 0 };
+  });
   const chassis = new THREE.Mesh(chassisGeo, bodyMat);
   chassis.position.set(0, 0.42, 0);
   car.add(chassis);
 
-  // Sidepods
-  const podGeo = new THREE.BoxGeometry(1.95, 0.4, 2.0);
+  // Sidepods: inlet membulat di depan, menyempit ke belakang (coke-bottle)
+  const podGeo = taperBox(1.95, 0.4, 2.0, 6, (t) => {
+    const front = Math.min(1, 0.82 + t * 1.2);
+    const rear = t > 0.45 ? 1 - 0.42 * ((t - 0.45) / 0.55) : 1;
+    return { w: front * rear, h: t > 0.45 ? 1 - 0.35 * ((t - 0.45) / 0.55) : 1, dy: 0 };
+  });
   const pods = new THREE.Mesh(podGeo, bodyMat);
   pods.position.set(0, 0.38, 0.2);
   car.add(pods);
 
-  // Front & Rear Wings
-  const fWingGeo = new THREE.BoxGeometry(2.0, 0.12, 0.58);
-  const fWing = new THREE.Mesh(fWingGeo, darkMat);
-  fWing.position.set(0, 0.24, -2.55);
-  car.add(fWing);
+  // Engine cover + sirip hiu dari airbox ke sayap belakang
+  const finGeo = taperBox(0.06, 0.42, 1.7, 4, (t) => ({ w: 1, h: 0.35 + 0.65 * t, dy: -0.21 * (1 - t) }));
+  const fin = new THREE.Mesh(finGeo, bodyMat);
+  fin.position.set(0, 0.86, 1.35);
+  const airboxGeo = taperBox(0.36, 0.3, 1.0, 4, (t) => ({ w: 1 - 0.5 * t, h: 1 - 0.6 * t, dy: -0.06 * t }));
+  const airbox = new THREE.Mesh(airboxGeo, bodyMat);
+  airbox.position.set(0, 0.78, 0.55);
+  car.add(fin, airbox);
 
-  const rWingGeo = new THREE.BoxGeometry(1.6, 0.14, 0.52);
+  // Front & Rear Wings: bilah tipis + endplate
+  const fWingGeo = new THREE.BoxGeometry(2.0, 0.06, 0.58);
+  const fWing = new THREE.Mesh(fWingGeo, darkMat);
+  fWing.position.set(0, 0.2, -2.55);
+  const fFlapGeo = new THREE.BoxGeometry(1.7, 0.05, 0.26);
+  fFlapGeo.rotateX(-0.35);
+  const fFlap = new THREE.Mesh(fFlapGeo, bodyMat);
+  fFlap.position.set(0, 0.29, -2.42);
+  car.add(fWing, fFlap);
+
+  const rWingGeo = new THREE.BoxGeometry(1.6, 0.07, 0.52);
   const rWing = new THREE.Mesh(rWingGeo, darkMat);
   rWing.position.set(0, 0.96, 2.35);
-  car.add(rWing);
+  const rFlapGeo = new THREE.BoxGeometry(1.6, 0.05, 0.3);
+  rFlapGeo.rotateX(-0.4);
+  const rFlap = new THREE.Mesh(rFlapGeo, bodyMat);
+  rFlap.position.set(0, 1.07, 2.5);
+  car.add(rWing, rFlap);
+
+  const fPlateGeo = new THREE.BoxGeometry(0.04, 0.2, 0.62);
+  const rPlateGeo = new THREE.BoxGeometry(0.04, 0.5, 0.66);
+  for (const sx of [-1, 1]) {
+    const fp = new THREE.Mesh(fPlateGeo, darkMat);
+    fp.position.set(sx * 1.0, 0.26, -2.55);
+    const rp = new THREE.Mesh(rPlateGeo, darkMat);
+    rp.position.set(sx * 0.8, 0.86, 2.4);
+    car.add(fp, rp);
+  }
+  disposables.push(finGeo, airboxGeo, fFlapGeo, rFlapGeo, fPlateGeo, rPlateGeo);
 
   // Halo 3-sisi + Helm Pembalap + Visor + Spion + T-Cam Pod (terlihat real di mode Onboard)
   const helmetMat = new THREE.MeshLambertMaterial({ color: 0xfacc15, flatShading: true });
@@ -273,6 +446,49 @@ function createSafetyCar(disposables: Array<{ dispose: () => void }>): THREE.Gro
  * Membangun seluruh diorama sirkuit (Monza/Monaco/Silverstone/Spa): lintasan,
  * pit lane, 10 garasi, paddock, grandstand, instanced trees, Safety Car, dan 20 mobil F1.
  */
+/**
+ * Menyembunyikan bangunan (Mesh / instance) yang menimpa aspal: dicek jarak XZ ke titik trek
+ * plus tumpang-tindih tinggi, jadi gantry di atas trek & jalan di bawah jembatan tetap aman.
+ */
+export function removeStructuresOnTrack(objects: THREE.Object3D[], trackCurve: THREE.CatmullRomCurve3, clearance: number): void {
+  const pts = trackCurve.getSpacedPoints(Math.ceil(trackCurve.getLength() / 3));
+  const r2 = clearance * clearance;
+  const box = new THREE.Box3();
+  const blocksTrack = (b: THREE.Box3): boolean => {
+    for (const p of pts) {
+      // Bangunan setinggi ≥4 m di atas aspal (gantry) atau jauh di bawah (kolong jembatan) tidak menghalangi
+      if (b.min.y > p.y + 4 || b.max.y < p.y - 1) continue;
+      const dx = Math.max(b.min.x - p.x, 0, p.x - b.max.x);
+      const dz = Math.max(b.min.z - p.z, 0, p.z - b.max.z);
+      if (dx * dx + dz * dz < r2) return true;
+    }
+    return false;
+  };
+  const m = new THREE.Matrix4();
+  const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+  for (const obj of objects) {
+    if (obj instanceof THREE.InstancedMesh) {
+      obj.geometry.computeBoundingBox();
+      const geoBox = obj.geometry.boundingBox!;
+      let changed = false;
+      for (let i = 0; i < obj.count; i++) {
+        obj.getMatrixAt(i, m);
+        if (blocksTrack(box.copy(geoBox).applyMatrix4(m))) {
+          obj.setMatrixAt(i, hidden);
+          changed = true;
+        }
+      }
+      if (changed) {
+        obj.instanceMatrix.needsUpdate = true;
+        obj.computeBoundingSphere();
+      }
+    } else if (obj instanceof THREE.Mesh) {
+      obj.updateMatrixWorld(true);
+      if (blocksTrack(box.setFromObject(obj))) obj.visible = false;
+    }
+  }
+}
+
 export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCircuit {
   const data = CIRCUITS[circuitId];
   const group = new THREE.Group();
@@ -374,6 +590,12 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
   const pitPts = data.pitSpline.map(
     ([x, y, z]) => new THREE.Vector3(x * pitScale, y * 2.5, (z - 20) * 1.3 + 20)
   );
+  // Ujung masuk & keluar menyatu di lajur sisi pit, sejajar trek (arah mobil tidak berubah saat pindah jalur)
+  const pitLaneZ = 20 + data.trackWidth * 0.5 - 3;
+  const pitStart = pitPts[0].setZ(pitLaneZ);
+  const pitEnd = pitPts[pitPts.length - 1].setZ(pitLaneZ);
+  pitPts.unshift(pitStart.clone().setX(pitStart.x - 40));
+  pitPts.push(pitEnd.clone().setX(pitEnd.x + 40));
   const pitCurve = new THREE.CatmullRomCurve3(pitPts, false);
   const pitGeo = createRibbonGeometry(pitCurve, 60, data.pitWidth, 0.085);
   const pitMesh = new THREE.Mesh(pitGeo, asphaltMat);
@@ -462,6 +684,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
   group.add(gridFronts, gridSides);
   disposables.push(gridFrontGeo, gridSideGeo, gridMat);
 
+  const firstStructureIdx = group.children.length;
   // 4. 10 Team Garages (atap berwarna per tim) + Pit Wall
   const garageBodyGeo = new THREE.BoxGeometry(8.5, 3.8, 7.2);
   const garageRoofGeo = new THREE.BoxGeometry(9.0, 0.5, 7.6);
@@ -471,10 +694,10 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
   F1_TEAMS.forEach((team, idx) => {
     const xPos = -48 + idx * 9.8;
     const body = new THREE.Mesh(garageBodyGeo, garageWallMat);
-    body.position.set(xPos, 1.9, 39.5);
+    body.position.set(xPos, 1.9, 43.5);
     const roofMat = new THREE.MeshLambertMaterial({ color: team.roofColor, flatShading: true });
     const roof = new THREE.Mesh(garageRoofGeo, roofMat);
-    roof.position.set(xPos, 4.05, 39.5);
+    roof.position.set(xPos, 4.05, 43.5);
     group.add(body, roof);
     disposables.push(roofMat);
   });
@@ -483,7 +706,8 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
   const pitWallGeo = new THREE.BoxGeometry(96, 1.1, 0.8);
   const pitWallMat = new THREE.MeshLambertMaterial({ color: 0x1e293b, flatShading: true });
   const pitWall = new THREE.Mesh(pitWallGeo, pitWallMat);
-  pitWall.position.set(-4, 0.55, 27.5);
+  // Di antara tepi trek & pit lane (dulu di atas aspal trek)
+  pitWall.position.set(-4, 0.55, 20 + data.trackWidth * 0.5 + 0.4);
   group.add(pitWall);
   disposables.push(pitWallGeo, pitWallMat);
 
@@ -513,6 +737,9 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
   // 6a. Detail Bangunan Pit, Paddock, Bangunan Lintasan, & Jembatan Overpass
   buildPitAndPaddockDetails(group, disposables);
   buildTracksideStructures(group, trackCurve, data, bounds, disposables);
+  // Sirkuit bersilang (Suzuka angka 8) membuat bangunan yang aman dari satu segmen jatuh di segmen lain
+  // Pit wall sengaja menempel di tepi trek, jangan ikut disembunyikan
+  removeStructuresOnTrack(group.children.slice(firstStructureIdx).filter((o) => o !== pitWall), trackCurve, data.trackWidth * 0.5 + 1);
   buildTrackBridges(group, trackCurve, data, disposables);
 
   // 7. Instanced Trees (1 draw call, sebaran 1:1 di sekitar sirkuit bebas overlap)
@@ -561,7 +788,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
     const driverSlot = i % 2;
     const team = F1_TEAMS[teamIdx];
     const tyreColor = TYRE_COLORS[tyreKeys[i % 3]];
-    const carMesh = createLowPolyF1Car(team.color, tyreColor, disposables);
+    const carMesh = createLowPolyF1Car(liveryFor(i, team.color, team.roofColor), i + 1, tyreColor, disposables);
     wheelMats.push(carMesh.userData.tyreMat as THREE.MeshLambertMaterial);
     group.add(carMesh);
 

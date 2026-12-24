@@ -22,9 +22,9 @@ export function buildPitAndPaddockDetails(
   const towerBaseGeo = new THREE.BoxGeometry(6.5, 13, 6.5);
   const towerDeckGeo = new THREE.BoxGeometry(8.2, 3.2, 8.2);
   const towerBase = new THREE.Mesh(towerBaseGeo, darkMat);
-  towerBase.position.set(22, 6.5, 29);
+  towerBase.position.set(56, 6.5, 44);
   const towerDeck = new THREE.Mesh(towerDeckGeo, glassMat);
-  towerDeck.position.set(22, 13.5, 29);
+  towerDeck.position.set(56, 13.5, 44);
   group.add(towerBase, towerDeck);
   disposables.push(towerBaseGeo, towerDeckGeo);
 
@@ -32,9 +32,9 @@ export function buildPitAndPaddockDetails(
   const vipBodyGeo = new THREE.BoxGeometry(58, 7.5, 11);
   const vipRoofGeo = new THREE.BoxGeometry(62, 0.8, 13);
   const vipBody = new THREE.Mesh(vipBodyGeo, darkMat);
-  vipBody.position.set(-4, 3.75, 51);
+  vipBody.position.set(-4, 3.75, 54);
   const vipRoof = new THREE.Mesh(vipRoofGeo, whiteMat);
-  vipRoof.position.set(-4, 7.9, 51);
+  vipRoof.position.set(-4, 7.9, 54);
   group.add(vipBody, vipRoof);
   disposables.push(vipBodyGeo, vipRoofGeo);
 
@@ -89,7 +89,7 @@ export function buildPitAndPaddockDetails(
   // 5. Podium Structure (P1, P2, P3 di dekat pit exit)
   const podBaseGeo = new THREE.BoxGeometry(8, 2.2, 4);
   const podBase = new THREE.Mesh(podBaseGeo, goldMat);
-  podBase.position.set(34, 1.1, 28);
+  podBase.position.set(80, 1.1, 46);
   group.add(podBase);
   disposables.push(podBaseGeo);
 }
