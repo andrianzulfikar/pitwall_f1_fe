@@ -21,6 +21,7 @@
           <option value="monaco">Monaco</option>
           <option value="silverstone">Silverstone</option>
           <option value="spa">Spa</option>
+          <option value="suzuka">Suzuka (Bridge)</option>
         </select>
         <span class="lap-pill" id="lapBadge">LAP 1 / 53</span>
       </div>
@@ -29,6 +30,7 @@
         <button class="cam-btn" data-cam="line">Line</button>
         <button class="cam-btn active" data-cam="wide">Wide</button>
         <button class="cam-btn" data-cam="follow">Follow</button>
+        <button class="cam-btn" data-cam="onboard">Onboard</button>
         <button class="cam-btn" data-cam="pit">Pit</button>
         <button class="cam-btn" data-cam="paddock">Paddock</button>
         <button class="cam-btn" data-cam="circuit">Circuit</button>
@@ -52,6 +54,9 @@
           <option value="balanced" selected>Balanced</option>
           <option value="high">High</option>
         </select>
+        <button class="icon-btn manual-on" id="soundBtn" title="Toggle Audio SFX">Sound: On</button>
+        <button class="icon-btn manual-on" id="manualBtn" title="Mode setir & gas manual vs Auto AI">Manual: On</button>
+        <button class="icon-btn" id="restartBtn" title="Mulai ulang balapan dari lampu start">Restart</button>
         <button class="icon-btn" id="rainBtn" title="Toggle Hujan">Rain</button>
         <button class="icon-btn" id="scBtn" title="Toggle Safety Car">SC</button>
         <button class="icon-btn" id="onlineBtn" title="Gabung balapan live online">Online</button>
@@ -60,7 +65,7 @@
         <span class="stat-pill" id="gamepadBadge" title="Status Controller PS4 Bluetooth/USB">PS4: Off</span>
         <span class="stat-pill" id="fpsBadge">-- FPS</span>
         <span class="stat-pill" id="drawCallBadge">-- DC</span>
-        <span class="version-pill" id="versionBadge">v0.0.8</span>
+        <span class="version-pill" id="versionBadge">v0.0.9</span>
       </div>
     </header>
 
@@ -81,12 +86,50 @@
       <div id="teamCards" class="team-cards"></div>
     </aside>
 
+    <div class="rear-mirror hidden" id="rearMirror" aria-label="Kaca Spion">
+      <div class="mirror-label">REAR MIRROR</div>
+      <div class="mirror-track" id="mirrorTrack">Clear behind</div>
+    </div>
+
+    <div class="rotate-overlay" id="rotateOverlay">
+      <div class="rotate-card">
+        <div class="rotate-icon">📱↻</div>
+        <h3>Putar Layar ke Landscape</h3>
+        <p>Untuk pengalaman balap penuh di Android Chrome, gunakan mode landscape.</p>
+        <button class="hud-btn active" id="lockLandscapeBtn">Aktifkan Fullscreen Landscape</button>
+      </div>
+    </div>
+
+    <div class="start-overlay hidden" id="startOverlay">
+      <div class="fia-lights" id="fiaLights">
+        <span class="fia-light"></span>
+        <span class="fia-light"></span>
+        <span class="fia-light"></span>
+        <span class="fia-light"></span>
+        <span class="fia-light"></span>
+      </div>
+      <div class="start-label" id="startLabel">READY ON GRID</div>
+    </div>
+
+    <div class="finish-overlay hidden" id="finishOverlay">
+      <div class="finish-card">
+        <div class="finish-flag">CHECKERED FLAG</div>
+        <h2>Podium Results</h2>
+        <div id="podiumList" class="podium-list"></div>
+        <button class="hud-btn active" id="raceAgainBtn">Race Again</button>
+      </div>
+    </div>
+
     <div class="touch-controls" id="touchControls">
       <div class="touch-cluster left">
+        <button class="touch-btn" id="touchSteerLeftBtn">◀</button>
+        <button class="touch-btn" id="touchSteerRightBtn">▶</button>
         <button class="touch-btn" id="touchDriverBtn">DRV<br/><small id="touchDriverCode">#14</small></button>
         <button class="touch-btn" id="touchCamBtn">CAM</button>
       </div>
       <div class="touch-cluster right">
+        <button class="touch-btn warn" id="touchBrakeBtn">REM</button>
+        <button class="touch-btn gas" id="touchGasBtn">GAS</button>
         <button class="touch-btn" id="touchPaceDownBtn">PACE -</button>
         <button class="touch-btn" id="touchPaceUpBtn">PACE +</button>
         <button class="touch-btn cyan" id="touchErsBtn">ERS</button>

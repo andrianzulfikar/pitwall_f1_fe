@@ -4,6 +4,7 @@ export type TyreCompound = 'S' | 'M' | 'H' | 'I' | 'W';
 export type PaceMode = 'save' | 'balanced' | 'push';
 export type ErsMode = 'harvest' | 'auto' | 'overtake';
 export type PitState = 'track' | 'pit_in' | 'pit_box' | 'pit_out';
+export type RacePhase = 'countdown' | 'racing' | 'finished';
 
 export interface DriverState {
   id: number;
@@ -110,11 +111,21 @@ export class RaceSimulation {
   public isRemoteControlled = false;
   public totalLaps = TOTAL_LAPS;
   public circuitLengthMeters = 5793;
+  public trackHalfWidth = 6.0;
   public trackTempC = 32.0;
   public waterPct = 0;
   public rainActive = false;
   public safetyCarActive = false;
   public safetyCarT = 0.05;
+  public racePhase: RacePhase = 'countdown';
+  public startLights = 0;
+  public lightsOutTimer = 0;
+  private countdownTimer = 0;
+  public manualDriveEnabled = true;
+  public manualDriverId: number | null = 1;
+  public manualSteer = 0;
+  public manualThrottle = 0;
+  public manualBrake = 0;
   public radio: RadioMessage = {
     speaker: 'Marino · Race Engineer',
     lap: 1,
@@ -123,18 +134,27 @@ export class RaceSimulation {
 
   private onRadioChange?: (msg: RadioMessage) => void;
   private onTyreChange?: (driverId: number, compound: TyreCompound) => void;
+  private onCollision?: (driverId: number) => void;
+  private readonly crashCooldown = new Map<number, number>();
 
   constructor(
     onRadioChange?: (msg: RadioMessage) => void,
-    onTyreChange?: (driverId: number, compound: TyreCompound) => void
+    onTyreChange?: (driverId: number, compound: TyreCompound) => void,
+    onCollision?: (driverId: number) => void
   ) {
     this.onRadioChange = onRadioChange;
     this.onTyreChange = onTyreChange;
+    this.onCollision = onCollision;
     this.reset();
   }
 
   public reset(): void {
     this.drivers = [];
+    this.racePhase = 'countdown';
+    this.startLights = 0;
+    this.countdownTimer = 0;
+    this.lightsOutTimer = 0;
+    this.crashCooldown.clear();
     const defaultCompounds: TyreCompound[] = ['M', 'S', 'M', 'H', 'M'];
 
     for (let i = 0; i < 20; i++) {
@@ -145,9 +165,10 @@ export class RaceSimulation {
       const isPlayer = teamIdx === 0;
       const startCompound: TyreCompound = isPlayer ? 'M' : defaultCompounds[i % defaultCompounds.length];
 
-      // Tempatkan 2 mobil tim pemain di P19 & P20 seperti referensi Pitwall.html
+      // Tempatkan 20 mobil di kotak grid start (jarak 8m antar slot)
       const gridIndex = isPlayer ? 18 + slot : i < 2 ? 16 + slot : i - 2;
-      const startT = (0.985 - gridIndex * 0.011 + 1) % 1;
+      const gridSpacingT = 8 / this.circuitLengthMeters;
+      const startT = (0.996 - gridIndex * gridSpacingT + 1) % 1;
 
       this.drivers.push({
         id: i + 1,
@@ -161,7 +182,7 @@ export class RaceSimulation {
         trackT: startT,
         targetTrackT: startT,
         totalProgress: startT - 1,
-        speedKmh: 285,
+        speedKmh: 0,
         tyreCompound: startCompound,
         tyreLife: 100,
         tyreTemp: 84,
@@ -175,7 +196,7 @@ export class RaceSimulation {
         pitTimer: 0,
         boxRequested: false,
         nextTyre: 'H',
-        laneOffset: (gridIndex % 2 === 0 ? -1 : 1) * 2.1,
+        laneOffset: (gridIndex % 2 === 0 ? -1 : 1) * 2.2,
       });
     }
   }
@@ -184,6 +205,13 @@ export class RaceSimulation {
     for (const d of this.drivers) {
       d.isPlayer = d.teamIndex === teamIndex;
     }
+  }
+
+  public setManualInput(driverId: number, steer: number, throttle: number, brake: number): void {
+    this.manualDriverId = driverId;
+    this.manualSteer = Math.max(-1, Math.min(1, steer));
+    this.manualThrottle = Math.max(0, Math.min(1, throttle));
+    this.manualBrake = Math.max(0, Math.min(1, brake));
   }
 
   public setDriverPace(driverId: number, pace: PaceMode): void {
@@ -252,6 +280,26 @@ export class RaceSimulation {
       return;
     }
     if (this.speedMultiplier <= 0) return;
+
+    if (this.racePhase === 'countdown') {
+      this.countdownTimer += Math.min(rawDt, 0.05);
+      const nextLight = Math.min(5, Math.floor(this.countdownTimer / 0.55) + 1);
+      if (this.countdownTimer < 3.1) {
+        this.startLights = nextLight;
+      } else {
+        this.startLights = 0;
+        this.racePhase = 'racing';
+        this.lightsOutTimer = 1.4;
+        this.emitRadio(1, 'LIGHTS OUT AND AWAY WE GO! Hold W / R2 / GAS to accelerate!');
+      }
+      return;
+    }
+
+    if (this.lightsOutTimer > 0) {
+      this.lightsOutTimer = Math.max(0, this.lightsOutTimer - rawDt);
+    }
+    if (this.racePhase === 'finished') return;
+
     const simDt = Math.min(rawDt, 0.05) * this.speedMultiplier;
     const subSteps = this.speedMultiplier >= 16 ? 4 : 1;
     const dt = simDt / subSteps;
@@ -271,6 +319,56 @@ export class RaceSimulation {
 
       for (const d of this.drivers) {
         this.updateDriver(d, dt);
+      }
+      this.checkCollisions(dt);
+    }
+  }
+
+  private checkCollisions(dt: number): void {
+    for (const [id, rem] of this.crashCooldown) {
+      if (rem <= dt) this.crashCooldown.delete(id);
+      else this.crashCooldown.set(id, rem - dt);
+    }
+
+    for (let i = 0; i < this.drivers.length; i++) {
+      const a = this.drivers[i];
+      if (a.pitState !== 'track' || this.crashCooldown.has(a.id)) continue;
+
+      for (let j = i + 1; j < this.drivers.length; j++) {
+        const b = this.drivers[j];
+        if (b.pitState !== 'track' || this.crashCooldown.has(b.id)) continue;
+
+        let dtTrack = Math.abs(a.trackT - b.trackT);
+        if (dtTrack > 0.5) dtTrack = 1 - dtTrack;
+        const distMeters = dtTrack * this.circuitLengthMeters;
+        const lateral = Math.abs(a.laneOffset - b.laneOffset);
+
+        if (distMeters < 5.8 && lateral < 2.2) {
+          this.crashCooldown.set(a.id, 3.0);
+          this.crashCooldown.set(b.id, 3.0);
+          if (lateral < 1.4) {
+            // Rear-end collision: mobil belakang melambat tajam, mobil depan terdorong
+            const aAhead = a.totalProgress >= b.totalProgress;
+            const front = aAhead ? a : b;
+            const rear = aAhead ? b : a;
+            rear.speedKmh = Math.max(40, Math.round(rear.speedKmh * 0.45));
+            front.speedKmh = Math.min(345, front.speedKmh + 8);
+          } else {
+            // Side-by-side collision: pantulan lateral + drop kecepatan
+            a.speedKmh = Math.max(55, Math.round(a.speedKmh * 0.55));
+            b.speedKmh = Math.max(55, Math.round(b.speedKmh * 0.55));
+          }
+          const pushDir = a.laneOffset >= b.laneOffset ? 1 : -1;
+          a.laneOffset = Math.max(-this.trackHalfWidth + 1, Math.min(this.trackHalfWidth - 1, a.laneOffset + pushDir * 1.1));
+          b.laneOffset = Math.max(-this.trackHalfWidth + 1, Math.min(this.trackHalfWidth - 1, b.laneOffset - pushDir * 1.1));
+          this.onCollision?.(a.id);
+          this.onCollision?.(b.id);
+          if (a.isPlayer || b.isPlayer) {
+            const p = a.isPlayer ? a : b;
+            this.emitRadio(p.lap, `CRASH CONTACT! ${p.code} collided on track!`);
+          }
+          break;
+        }
       }
     }
   }
@@ -309,7 +407,43 @@ export class RaceSimulation {
     }
 
     const aiVariation = d.isPlayer ? 1.0 : 0.985 + ((d.id % 7) * 0.004);
-    const speedKmh = 298 * paceCfg.speed * compoundFactor * wearPenalty * weatherPenalty * scFactor * ersBoost * aiVariation;
+    const targetAiSpeed = 298 * paceCfg.speed * compoundFactor * wearPenalty * weatherPenalty * scFactor * ersBoost * aiVariation;
+    let speedKmh = d.speedKmh;
+
+    if (this.manualDriveEnabled && this.manualDriverId === d.id) {
+      if (this.manualSteer !== 0) {
+        d.laneOffset = Math.max(
+          -this.trackHalfWidth,
+          Math.min(this.trackHalfWidth, d.laneOffset + this.manualSteer * 7.5 * dt)
+        );
+      }
+      if (this.manualBrake > 0) {
+        speedKmh = Math.max(0, speedKmh - 260 * this.manualBrake * dt);
+      } else if (this.manualThrottle > 0) {
+        const maxManualSpeed = 340 * weatherPenalty * scFactor;
+        speedKmh = Math.min(maxManualSpeed, speedKmh + 145 * this.manualThrottle * dt);
+      } else {
+        // Default tanpa throttle: perlambatan natural (drag + engine braking)
+        speedKmh = Math.max(0, speedKmh - 48 * dt);
+      }
+
+      // Tabrakan dinding / barrier sisi trek + penalti off-track kerb
+      const wallLimit = this.trackHalfWidth - 0.85;
+      if (Math.abs(d.laneOffset) >= wallLimit) {
+        d.laneOffset = Math.sign(d.laneOffset) * (this.trackHalfWidth - 1.35);
+        speedKmh = Math.max(35, speedKmh * 0.45);
+        if (!this.crashCooldown.has(d.id)) {
+          this.crashCooldown.set(d.id, 2.5);
+          this.onCollision?.(d.id);
+          this.emitRadio(d.lap, `WALL IMPACT! ${d.code} hit the barrier!`);
+        }
+      } else if (Math.abs(d.laneOffset) > this.trackHalfWidth - 1.8) {
+        speedKmh *= 0.96;
+      }
+    } else {
+      speedKmh = speedKmh + (targetAiSpeed - speedKmh) * Math.min(1, dt * 3.5);
+    }
+
     const speedMs = speedKmh / 3.6;
     const progressDelta = (speedMs / this.circuitLengthMeters) * dt;
 
@@ -319,9 +453,13 @@ export class RaceSimulation {
 
     if (d.trackT < prevT) {
       d.lap = Math.min(this.totalLaps + 1, d.lap + 1);
+      if (d.lap > this.totalLaps && this.racePhase === 'racing') {
+        this.racePhase = 'finished';
+        this.emitRadio(this.totalLaps, `CHECKERED FLAG! ${d.code} crosses the finish line!`);
+      }
     }
 
-    d.speedKmh = Math.round(298 * paceCfg.speed * compoundFactor * ersBoost * wearPenalty * weatherPenalty * scFactor);
+    d.speedKmh = Math.round(speedKmh);
     d.tyreLife = Math.max(5, d.tyreLife - COMPOUND_WEAR_RATE[d.tyreCompound] * paceCfg.wear * 0.14 * dt);
     d.tyreTemp = Math.max(68, Math.min(115, d.tyreTemp + paceCfg.temp * 0.35 * dt));
     d.fuelKg = Math.max(0.5, d.fuelKg - 0.11 * paceCfg.fuel * dt);
