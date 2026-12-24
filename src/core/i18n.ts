@@ -25,7 +25,8 @@ const EN: Record<string, string> = {
   'Mulai ulang balapan dari lampu start': 'Restart the race from the start lights',
   'Ganti waktu: siang, sore, malam': 'Change the time of day',
   'Siang': 'Day',
-  'Sore': 'Evening',
+  'Sore': 'Afternoon',
+  'Waktu balapan': 'Race time',
   'Malam': 'Night',
   'Toggle Hujan': 'Turn rain on or off',
   'Buat atau gabung room untuk balapan dengan pemain lain': 'Create or join a room to race other players',
@@ -37,6 +38,18 @@ const EN: Record<string, string> = {
   'Status Controller PS4 Bluetooth/USB': 'PS4 controller status (Bluetooth or USB)',
   'Ganti bahasa': 'Change language',
   'Kaca Spion': 'Mirrors',
+
+  // Panduan menyetir
+  'Panduan: On': 'Guide: On',
+  'Panduan: Off': 'Guide: Off',
+  'Panah gas dan rem di trek, plus petunjuk tikungan': 'Throttle and brake arrows on the track, plus corner hints',
+  'Kiri tajam': 'Sharp left',
+  'Kanan tajam': 'Sharp right',
+  'Kiri tumpul': 'Gentle left',
+  'Kanan tumpul': 'Gentle right',
+  'Hairpin kiri': 'Hairpin left',
+  'Hairpin kanan': 'Hairpin right',
+  'LEPAS GAS': 'LIFT',
   'Kecepatan Simulasi': 'Simulation speed',
 
   // Layar & menu
@@ -44,6 +57,9 @@ const EN: Record<string, string> = {
   'Untuk pengalaman balap penuh di Android Chrome, gunakan mode landscape.':
     'For the full racing view on Android Chrome, play in landscape.',
   'Aktifkan Fullscreen Landscape': 'Go fullscreen in landscape',
+  'Kamu finis P{pos}. Menunggu {n} pemain lain, paling lama {s} detik.': 'You finished P{pos}. Waiting up to {s}s for {n} more player(s).',
+  'Balapan ditutup dalam {s} detik.': 'The race closes in {s}s.',
+  'Tidak bisa ganti mobil selama balapan online.': 'You can\'t switch cars during an online race.',
   'KERUSAKAN BERAT! Masuk pit sekarang.': 'Heavy damage! Pit now.',
   'Pilih sirkuit dan mode balapan untuk mulai.': 'Pick a circuit and a race mode to start.',
   'Sirkuit': 'Circuit',
@@ -92,12 +108,14 @@ const EN: Record<string, string> = {
   'DualShock 4 terhubung! L1/R1 pilih mobil, D-Pad atur Pace/ERS, X untuk masuk pit.':
     'DualShock 4 connected. L1/R1 switches car, the D-pad sets pace and ERS, X calls a pit stop.',
   'Controller PS4 terputus.': 'PS4 controller disconnected.',
-  'Menuju Pit Otomatis': 'Heading to the pits automatically',
+  'Masuk jalan pit. Kemudi kembali ke kamu setelah servis.': 'In the pit lane. You get the wheel back after the stop.',
   'Progres balapan tersimpan di browser.': 'Race progress saved in this browser.',
   'Belum ada data simpanan yang valid.': 'No valid saved race yet.',
   'Simpanan tidak bisa dimuat saat balapan online.': 'You can\'t load a save during an online race.',
-  'Ban lepas! Mobil masuk pit otomatis untuk ganti ban.': 'Wheel off! The car is pitting automatically for new tyres.',
-  'Integritas {pct}%! Mobil masuk pit otomatis untuk perbaikan.': 'Integrity {pct}%! The car is pitting automatically for repairs.',
+  'Mobil rusak berat dan dibawa ke pit otomatis. Kemudi kembali ke kamu setelah servis.': 'Heavy damage. The car is driving itself to the pits. You get the wheel back after the stop.',
+  'Ban lepas! Mobil dibawa ke pit otomatis.': 'Wheel off! The car is driving itself to the pits.',
+  'Integritas {pct}%! Mobil dibawa ke pit otomatis.': 'Integrity {pct}%! The car is driving itself to the pits.',
+  'Pintu pit {m} m lagi, ambil sisi kanan.': 'Pit entry in {m} m, keep right.',
   '{rooms} Room Aktif · {users} Online': '{rooms} active rooms · {users} online',
 
   // Lobi online

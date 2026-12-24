@@ -1,7 +1,13 @@
 import { Client, Room } from 'colyseus.js';
 import { cleanPlayerName } from '../core/config';
 import { logger } from '../core/logger';
-import { ErsMode, PaceMode, PIT_STOP_DURATION_SEC, PitState, RaceSimulation, TyreCompound } from '../engine/RaceSimulation';
+import { ErsMode, PaceMode, PitState, RaceSimulation, TyreCompound } from '../engine/RaceSimulation';
+
+/**
+ * Penanda penonton di `/lobby/sync`: batas lap LobbyFn, jauh di atas lap balapan terbanyak (30).
+ * shortcut: penonton masih menulis satu baris ke server; ganti dengan field peran saat LobbyFn diubah lagi.
+ */
+const SPECTATOR_LAP = 200;
 
 export type OnlineRole = 'offline' | 'player' | 'spectator';
 
@@ -114,8 +120,19 @@ export class MultiplayerService {
     }
   }
 
+  /** `startedAt` room yang sudah dipakai balapan di layar ini, dan yang milik balapan sebelumnya. */
+  private usedStartedAt = 0;
+  private pastStartedAt = 0;
+
+  /** Waktu server (ms) host memulai balapan; 0 = belum dimulai, atau data lobi masih milik balapan sebelumnya. */
   public getRoomStartedAt(roomCode: string): number {
-    return this.lastRooms.find((r) => r.roomCode === roomCode)?.startedAt ?? 0;
+    const startedAt = this.lastRooms.find((r) => r.roomCode === roomCode)?.startedAt ?? 0;
+    return startedAt === this.pastStartedAt ? 0 : startedAt;
+  }
+
+  /** Race Again: hitung mundur baru tidak boleh disamakan ke waktu start balapan yang baru selesai. */
+  public forgetRaceStart(): void {
+    this.pastStartedAt = this.usedStartedAt;
   }
   private seenInviteIds = new Set<string>();
   private httpCallbacks: {
@@ -271,12 +288,14 @@ export class MultiplayerService {
     this.lobbyRoom?.send('set_profile', { name });
   }
 
-  /** Simpan/perbarui room di LobbyFn. Dipanggil host dan juga tamu saat balapan dimulai, jadi `totalLaps` wajib lap milik room. */
+  /** Simpan/perbarui room di LobbyFn. Hanya untuk host: LobbyFn menolak tulisan dari pemain lain. */
   public registerHostedRoom(roomCode: string, roomId: string, circuitId: string, players: number, started: boolean, totalLaps: number): void {
     this.currentRoomCode = roomCode;
     this.currentRoomId = roomId;
     this.httpCircuitId = circuitId;
     if (this.httpLobbyActive) {
+      // Daftar room di sini masih memuat start balapan lama sampai polling berikutnya
+      if (started) this.pastStartedAt = this.lastRooms.find((r) => r.roomCode === roomCode)?.startedAt ?? 0;
       void this.postLobby('/lobby/room', {
         sessionId: this.httpSessionId,
         hostName: this.httpPlayerName,
@@ -297,6 +316,7 @@ export class MultiplayerService {
     this.currentRoomCode = roomCode;
     this.currentRoomId = roomId;
     this.httpCircuitId = circuitId;
+    this.pastStartedAt = 0;
     if (this.httpLobbyActive) void this.pollHttpLobby();
   }
 
@@ -342,23 +362,32 @@ export class MultiplayerService {
     onPeersCount?: (count: number) => void,
     getMyCarColor?: () => string,
     onPeerColor?: (driverId: number, hexColor: string) => void,
-    onGridSlot?: (slotIndex: number) => void
+    onGridSlot?: (slotIndex: number) => void,
+    spectating = false
   ): void {
     this.stopHttpRaceSync();
     if (!this.httpLobbyActive || !roomCode) return;
     this.currentRoomCode = roomCode;
+    // Mobil online dikunci sejak awal: mengikuti pilihan HUD membuat mobil lain dikirim sebagai pemain ini
+    const myDriverId = getMyDriverId();
+    sim.onlineDriverId = spectating ? null : myDriverId;
+    sim.onlineSpectating = spectating;
 
     // Satu request sekaligus: Lambda lambat (>250 ms) dulu menumpuk & balasan lama menimpa yang baru
     let inFlight = false;
     const tick = async () => {
       if (inFlight || !this.httpLobbyActive || this.currentRoomCode !== roomCode) return;
-      const myDriver = sim.drivers.find((d) => d.id === getMyDriverId()) || sim.drivers[0];
+      const myDriver = sim.drivers.find((d) => d.id === myDriverId) || sim.drivers[0];
       if (!myDriver) return;
       inFlight = true;
       try {
         const sentAt = Date.now();
         // Server mencap waktu saat paket tiba; majukan posisi sebesar waktu kirim satu arah agar cap itu tepat
-        const lead = myDriver.pitState === 'track' ? sim.progressPerSec(myDriver.speedKmh) * (Number.isFinite(this.bestRttMs) ? this.bestRttMs / 2000 : 0) : 0;
+        // Mundur dikirim sebagai laju 0: layar lain memproyeksikan laju selalu ke depan
+        const speedKmh = sim.isReversing(myDriver.id) ? 0 : myDriver.speedKmh;
+        const lead = myDriver.pitState === 'track' ? sim.progressPerSec(speedKmh) * (Number.isFinite(this.bestRttMs) ? this.bestRttMs / 2000 : 0) : 0;
+        // Balapan ditutup sebelum mobil ini finis: posisi lamanya tidak boleh terbaca sebagai peserta balapan berikutnya
+        const missedFinish = sim.racePhase === 'finished' && !myDriver.finishedAt;
         const res = await fetch(`${this.apiUrl}/lobby/sync`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -370,13 +399,14 @@ export class MultiplayerService {
             name: this.httpPlayerName,
             trackT: (myDriver.trackT + lead) % 1,
             laneOffset: myDriver.laneOffset,
-            speedKmh: myDriver.speedKmh,
-            lap: myDriver.lap,
+            speedKmh,
+            lap: spectating || missedFinish ? SPECTATOR_LAP : myDriver.lap,
             totalProgress: myDriver.totalProgress + lead,
             tyreCompound: myDriver.tyreCompound,
             carColor: getMyCarColor?.() || '#10b981',
             pitState: myDriver.pitState,
             pitT: sim.toSharedPitT(myDriver),
+            finishedAt: myDriver.finishedAt ? Math.round(myDriver.finishedAt + this.serverOffsetMs) : 0,
           }),
         });
         if (!res.ok) return;
@@ -394,21 +424,29 @@ export class MultiplayerService {
             pitState?: string;
             pitT?: number;
             updatedAt?: number;
+            finishedAt?: number;
           }>;
           serverNow?: number;
         };
+        // Keluar atau pindah room saat request berjalan: balasan lama tidak boleh dipakai
+        if (this.httpSyncTimer !== timer) return;
         this.noteServerTime(data.serverNow, sentAt);
-        const peers = data.peers ?? [];
+        const peers = (data.peers ?? []).filter((p) => p.lap !== SPECTATOR_LAP);
 
         // Slot grid berurutan menurut sessionId: tiap pemain di room pasti dapat slot berbeda
         if (sim.racePhase === 'countdown') {
           const ids = Array.from(new Set([this.httpSessionId, ...peers.map((p) => p.sessionId)])).sort();
-          onGridSlot?.(ids.indexOf(this.httpSessionId));
+          if (!spectating) onGridSlot?.(ids.indexOf(this.httpSessionId));
           // Hitung mundur disamakan ke waktu server saat host menekan Mulai Balapan
           const startedAt = this.getRoomStartedAt(roomCode);
-          if (startedAt > 0 && this.clockSynced()) sim.alignCountdown((this.serverNow() - startedAt) / 1000);
+          if (startedAt > 0 && this.clockSynced()) {
+            this.usedStartedAt = startedAt;
+            sim.alignCountdown((this.serverNow() - startedAt) / 1000);
+          }
         }
-        const remotePeers = peers.filter((p) => p.sessionId !== this.httpSessionId);
+        // Pemain yang masih di layar finis balapan sebelumnya belum ikut balapan ini
+        const inThisRace = (finishedAt = 0) => !finishedAt || finishedAt - this.serverOffsetMs >= sim.raceStartedAt;
+        const remotePeers = peers.filter((p) => p.sessionId !== this.httpSessionId && inThisRace(p.finishedAt));
         const activeIds = new Set(remotePeers.map((p) => p.sessionId));
 
         for (const [sid, driverId] of this.httpPeerSlots) {
@@ -442,6 +480,7 @@ export class MultiplayerService {
             drv.fallDrop = 0;
             drv.fallVelocity = 0;
             drv.fallTimer = 0;
+            drv.finishedAt = undefined;
           }
           drv.isRemotePeer = true;
           // Dead reckoning: data peer sudah berumur (interval kirim + jaringan); proyeksikan ke posisi sekarang
@@ -451,20 +490,17 @@ export class MultiplayerService {
           drv.targetLaneOffset = peer.laneOffset;
           drv.speedKmh = peer.speedKmh;
           drv.lap = peer.lap;
+          // Waktu finis dari server supaya urutan sama di semua layar; tanpa itu pakai saat finisnya terlihat di sini
+          if (peer.lap <= sim.totalLaps) drv.finishedAt = undefined;
+          else drv.finishedAt = peer.finishedAt ? peer.finishedAt - this.serverOffsetMs : (drv.finishedAt ?? Date.now());
           drv.totalProgress = peer.totalProgress + ahead;
           const pitState = (['track', 'pit_in', 'pit_box', 'pit_out'].includes(peer.pitState ?? '') ? peer.pitState : 'track') as PitState;
-          const peerPitT = sim.fromSharedPitT(drv, peer.pitT ?? 0);
-          if (pitState !== drv.pitState) {
-            drv.pitT = peerPitT;
-            if (pitState === 'pit_box') drv.pitTimer = PIT_STOP_DURATION_SEC;
-            // Baru keluar pit: langsung di posisi trek peer (bukan meluncur dari posisi masuk pit)
-            if (pitState === 'track') {
-              drv.trackT = drv.targetTrackT;
-              drv.laneOffset = peer.laneOffset;
-            }
+          // Baru keluar pit: langsung di posisi trek peer (bukan meluncur dari posisi masuk pit)
+          if (pitState === 'track' && drv.pitState !== 'track') {
+            drv.trackT = drv.targetTrackT;
+            drv.laneOffset = peer.laneOffset;
           }
-          drv.pitState = pitState;
-          drv.targetPitT = peerPitT;
+          sim.syncPeerPit(drv, pitState, peer.pitT ?? 0);
           drv.tyreCompound = (['S', 'M', 'H', 'I', 'W'].includes(peer.tyreCompound) ? peer.tyreCompound : 'M') as TyreCompound;
           drv.fullName = cleanPlayerName(peer.name) || 'Driver';
           drv.code = peer.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'PLR';
@@ -481,7 +517,8 @@ export class MultiplayerService {
     };
 
     void tick();
-    this.httpSyncTimer = window.setInterval(() => void tick(), 250);
+    const timer = window.setInterval(() => void tick(), 250);
+    this.httpSyncTimer = timer;
   }
 
   public stopHttpRaceSync(sim?: RaceSimulation): void {
@@ -494,6 +531,7 @@ export class MultiplayerService {
         const drv = sim.drivers.find((d) => d.id === driverId);
         if (drv) drv.isRemotePeer = false;
       }
+      sim.leaveOnlineRace();
     }
     this.httpPeerSlots.clear();
   }

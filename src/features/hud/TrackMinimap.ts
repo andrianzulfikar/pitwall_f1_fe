@@ -1,4 +1,4 @@
-import { DriverState } from '../../engine/RaceSimulation';
+import { compareRacePosition, DriverState } from '../../engine/RaceSimulation';
 
 export interface Point2D {
   x: number;
@@ -51,7 +51,7 @@ export class TrackMinimap {
 
     const sorted = drivers
       .slice()
-      .sort((a, b) => b.totalProgress - a.totalProgress);
+      .sort(compareRacePosition);
 
     let myRank = 0;
     let myCode = 'PLR';

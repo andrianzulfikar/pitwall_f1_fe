@@ -1,4 +1,8 @@
 import { DEFAULT_TOTAL_LAPS, F1_TEAMS, MAX_TOTAL_LAPS } from '../core/config';
+import { AiTrack, AiTraffic, aiSpeed, aiSteer, driverForm, type DriverForm } from './AiDriver';
+import { pitBayBlend } from './PitBays';
+import { CAR_MASS_KG, createCarState, hitWall, PHYSICS_DT, stepCar, syncCar, wrapAngle, type CarEnv, type CarInput } from './CarPhysics';
+import { findTurns, nextTurn, Turn } from './DriveGuide';
 
 export type TyreCompound = 'S' | 'M' | 'H' | 'I' | 'W';
 export type PaceMode = 'save' | 'balanced' | 'push';
@@ -51,7 +55,18 @@ export interface DriverState {
   fallVelocity: number;
   fallTimer: number;
   isRemotePeer?: boolean;
+  /** Laju (km/h) mobil pemain lain di jalan pit pada layar ini; bisa beda dari `speedKmh` kirimannya saat ia mengejar. */
+  pitShownKmh?: number;
+  /** Waktu lokal (ms) saat finis; kosong = belum finis. Menentukan urutan finis. */
+  finishedAt?: number;
   targetLaneOffset?: number;
+}
+
+/** Yang sudah finis di depan menurut waktu finis, sisanya menurut jarak tempuh. */
+export function compareRacePosition(a: DriverState, b: DriverState): number {
+  const fa = a.finishedAt ?? Infinity;
+  const fb = b.finishedAt ?? Infinity;
+  return fa === fb ? b.totalProgress - a.totalProgress : fa - fb;
 }
 
 export interface RadioMessage {
@@ -108,11 +123,6 @@ const COMPOUND_WEAR_RATE: Record<TyreCompound, number> = {
   W: 1.0,
 };
 
-const G = 9.81;
-/** Grip mekanis (g) tanpa downforce. */
-const MECH_GRIP_G = 1.8;
-/** v² (m²/s²) per 1 g downforce; ~5 g total di 300 km/h. */
-const AERO_V2_PER_G = 2150;
 /** Grip rumput = porsi dari grip aspal di kecepatan sama: jelas lebih licin, tapi mobil masih bisa dikendalikan. */
 const GRASS_GRIP_RATIO = 0.45;
 /**
@@ -120,20 +130,10 @@ const GRASS_GRIP_RATIO = 0.45;
  * Dulu nilai tetap 22 km/h/s menyamai dorongan mesin di kecepatan rendah, jadi mobil tak bisa jalan dari rumput.
  */
 const GRASS_DRAG_PER_S = 0.11;
-/** Batas perlambatan rem sistem (km/h per detik), sebelum dibatasi grip. */
-const BRAKE_MAX_KMH_PER_S = 245;
-/** Porsi gaya tikung yang dibantu otomatis (0 = murni manual) agar layar sentuh tetap bisa dikendalikan. */
-const CORNER_ASSIST = 0;
-/** Porsi grip yang tersisa setelah ban melewati puncak slip angle (understeer). */
-const SATURATED_GRIP_KEEP = 0.88;
-/** Batas kecepatan lateral relatif terhadap kecepatan maju. */
-const MAX_SLIP_RATIO = 0.34;
-const SLIP_SCRUB_KMH_PER_S = 38;
-/** Jarak pandang AI ke depan (m) untuk mengerem sebelum tikungan. */
-/** Laju setir (lock/detik): ketuk singkat = belok halus, tahan = makin dalam. Balik ke tengah lebih cepat. */
-const STEER_RATE_IN = 1.8;
-const STEER_RATE_OUT = 4.5;
-const KERB_WIDTH_M = 1.3;
+/** Kerikil: hambatan ±3x rumput dan lebih licin (rem kurang efektif, jadi hambatan harus menutupinya); hambatannya sebanding kecepatan supaya mobil diam selalu bisa keluar. */
+const GRAVEL_GRIP_RATIO = 0.38;
+const GRAVEL_DRAG_PER_S = 0.35;
+export const KERB_WIDTH_M = 1.3;
 const KERB_GRIP = 0.82;
 /** Grip relatif per kompon ban (aspal kering). */
 const COMPOUND_GRIP: Record<TyreCompound, number> = { S: 1.06, M: 1.0, H: 0.95, I: 0.9, W: 0.85 };
@@ -142,9 +142,26 @@ const TYRE_TEMP_IDEAL_C = 95;
 const TYRE_TEMP_GRIP_LOSS_PER_C = 0.006;
 const TYRE_TEMP_MAX_LOSS = 0.15;
 
-export type TrackSurface = 'asphalt' | 'kerb' | 'grass';
+export type TrackSurface = 'asphalt' | 'kerb' | 'grass' | 'gravel';
 
-const AI_LOOKAHEAD_M = [0, 40, 90, 150];
+/** Bit data pinggir trek per sampel lap: kerikil & dinding ban, per sisi. */
+export const RUNOFF_GRAVEL_LEFT = 1;
+export const RUNOFF_GRAVEL_RIGHT = 2;
+export const RUNOFF_TYRES_LEFT = 4;
+export const RUNOFF_TYRES_RIGHT = 8;
+/** Posisi lap ini di dalam terowongan: dinding rapat di kedua sisi. */
+export const RUNOFF_TUNNEL = 16;
+/** Jarak dinding terowongan dari tepi aspal (m); pusat mobil berhenti setengah lebar mobil sebelumnya. */
+export const TUNNEL_WALL_GAP_M = 2.5;
+const CAR_HALF_WIDTH_M = 1.1;
+
+/** DRS: hanya bila lintasan sejauh ini ke depan (m) cukup lurus (radius > 400 m). */
+const DRS_LOOKAHEAD_M = [0, 50, 100, 150];
+const DRS_MAX_CURVATURE = 1 / 400;
+const DRS_MIN_KMH = 100;
+const DRS_MAX_WATER_PCT = 10;
+/** Batas kecepatan dasar (km/h) yang dikali faktor safety car / kerusakan / ban salah. */
+const LIMITED_TOP_KMH = 340;
 
 const PACE_FACTOR: Record<PaceMode, { speed: number; wear: number; fuel: number; temp: number }> = {
   save: { speed: 0.96, wear: 0.72, fuel: 0.78, temp: -2.0 },
@@ -153,6 +170,8 @@ const PACE_FACTOR: Record<PaceMode, { speed: number; wear: number; fuel: number;
 };
 
 const BASE_LAP_PROGRESS_PER_SEC = 0.022;
+/** Meter simulasi per meter dunia yang digambar (lap dipersingkat dengan skala ini). */
+export const WORLD_SCALE = 0.65;
 const PIT_ENTRY_T = 0.87;
 /** Titik berhenti baku (tanpa geometri) dan patokan `pitT` yang dikirim ke pemain lain. */
 export const PIT_BOX_STOP_T = 0.52;
@@ -163,7 +182,7 @@ const MUST_PIT_INTEGRITY_PCT = 55;
 /** Trek setinggi ini (m) dianggap jembatan berpagar (pagar dibangun di TracksideBuildings dengan ambang yang sama). */
 export const FENCE_MIN_ELEVATION_M = 2.0;
 /** Di bawah tinggi ini mobil yang keluar tepi trek tidak "jatuh". Di atas tinggi dasar Monaco (0,75 m) supaya lintasan datarnya tetap punya run-off. */
-const FALL_MIN_ELEVATION_M = 1.0;
+export const FALL_MIN_ELEVATION_M = 1.0;
 /** Lebar kerb di luar tepi aspal (pita kerb = lebar trek + 2,6 m). */
 const ROAD_EDGE_EXTRA_M = 1.3;
 /** Pusat mobil paling jauh dari tepi aspal saat menempel pagar jembatan (pagar di +1,4 m, setengah lebar mobil ~1 m). */
@@ -172,23 +191,61 @@ const FENCE_INNER_M = 0.2;
 const FENCE_BOUNCE = 0.3;
 const FENCE_SCRUB_KMH_PER_MS = 4;
 const FENCE_DAMAGE_PER_MS = 0.012;
+/** Jarak pusat mobil terjauh dari tepi aspal di run-off (rumput/kerikil). */
+export const RUNOFF_LIMIT_M = 6.5;
+/** Pembatas samping: pantulan, kecepatan hilang & kerusakan per m/s benturan. Dinding ban lebih empuk dari pagar. */
+interface Wall { limitM: number; bounce: number; scrubKmhPerMs: number; damagePerMs: number }
+const BRIDGE_FENCE: Wall = { limitM: FENCE_INNER_M, bounce: FENCE_BOUNCE, scrubKmhPerMs: FENCE_SCRUB_KMH_PER_MS, damagePerMs: FENCE_DAMAGE_PER_MS };
+const TYRE_WALL: Wall = { limitM: RUNOFF_LIMIT_M, bounce: 0.15, scrubKmhPerMs: 3, damagePerMs: 0.006 };
+/** Papan pembatas sepanjang lap (mobil manual). */
+const BARRIER: Wall = { limitM: RUNOFF_LIMIT_M, bounce: 0.2, scrubKmhPerMs: 4, damagePerMs: 0.01 };
+/** Gesekan badan mobil dengan pembatas; menempel pelan (m/s) tidak merusak. */
+const WALL_FRICTION = 0.3;
+const MIN_DAMAGE_IMPACT_MS = 1.5;
+/** Di bawah laju ini setelah benturan, pemain diberi tahu cara mundur. */
+const STUCK_KMH = 20;
+const CAR_HALF_LENGTH_M = 2.6;
+/** Rasio panjang busur terkecil di sisi dalam tikungan (mencegah pembagian nol di hairpin). */
+const MIN_ARC_RATIO = 0.3;
+const TUNNEL_WALL: Wall = { limitM: TUNNEL_WALL_GAP_M - CAR_HALF_WIDTH_M, bounce: 0.2, scrubKmhPerMs: 3, damagePerMs: 0.008 };
 const FALL_GRAVITY = 24;
 /** Kerusakan per meter jatuh, maksimum FALL_MAX_DAMAGE (jatuh saja tidak sampai mewajibkan pit pada mobil yang masih mulus). */
 const FALL_DAMAGE_PER_M = 0.15;
 const FALL_MAX_DAMAGE = 0.5;
 /** Mobil yang jatuh dievakuasi marshal kembali ke tepi trek setelah jeda ini. */
 const FALL_RECOVER_SEC = 1.5;
-const PIT_MAX_HOLD_SEC = 3;
 const PIT_LIMIT_KMH = 80;
+/** Laju terbesar mobil pemain lain di layar ini saat mengejar posisi laporannya di jalan pit. */
+const PEER_CATCH_UP_KMH = 110;
+/** Hidung pemain paling miring (rad) yang masih bisa masuk pintu pit. */
+const PIT_ENTRY_MAX_YAW = 0.7;
+const PIT_STRAIGHTEN_PER_S = 5;
 /** Perlambatan (m/s²) & kecepatan merayap saat masuk teluk pit. */
 const PIT_BRAKE_MS2 = 14;
 const PIT_CRAWL_KMH = 12;
-/** Mobil dari belakang dalam jarak ini (m) di jalan pit menahan pelepasan dari teluk. */
-const PIT_RELEASE_GAP_M = 20;
+/** Meter simulasi per meter dunia (sama dengan skala pitLaneLengthMeters di SceneManager). */
+const PIT_WORLD_SCALE = 0.65;
+/** Porsi grip yang dipakai panduan pemain; sisanya cadangan untuk setir yang tidak sempurna. */
+const GUIDE_GRIP_SHARE = 0.8;
+/** Jarak pusat ke pusat minimum antar mobil di jalan pit (m dunia; mobil ~5,5 m). */
+const PIT_GAP_M = 8;
+/** Selisih porsi melipir (pitBayBlend) di bawah ini = masih selajur; mobil yang melipir serong, jadi butuh ~4 m menyamping. */
+const PIT_SAME_LANE_BLEND = 0.45;
+/** Rem tegas saat mobil masuk terlalu cepat (m/s²), di jalan pit & sebelum pintu masuk. */
+const PIT_ENTRY_BRAKE_MS2 = 30;
+const PIT_APPROACH_BRAKE_MS2 = 22;
+/** Lampu merah pintu keluar: lajur yang dijaga (m menyamping), ruang di sekitar pintu (m), dan pandangan ke belakang (s). */
+const PIT_EXIT_LANE_M = 3.5;
+const PIT_EXIT_CLEAR_M = 8;
+const PIT_EXIT_LOOK_SEC = 3;
 /** Jarak minimum (m) lajur mobil AI dari tepi aspal. */
 const AI_LANE_MARGIN_M = 1.5;
+/** Jarak setelah start (m) sebelum AI sepenuhnya pindah dari lajur grid ke racing line. */
+const AI_MERGE_M = 500;
 // shortcut: porsi pit lane tetap untuk titik tunggu pemain (ujung lurus pit sebelum menyatu), hitung dari geometri bila bentuk pit lane berubah
 const PIT_EXIT_HOLD_T = 0.8;
+/** Pemain online yang belum finis ditunggu paling lama sekian ms setelah pemain pertama finis. */
+export const ONLINE_FINISH_TIMEOUT_MS = 60_000;
 
 /**
  * Mesin simulasi balap F1 murni (terpisah dari Three.js dan DOM).
@@ -198,6 +255,14 @@ export class RaceSimulation {
   public drivers: DriverState[] = [];
   public speedMultiplier = 1;
   public isRemoteControlled = false;
+  /** Mobil pemain ini di room online; null = balapan lokal. Online selesai setelah semua pemain finis. */
+  public onlineDriverId: number | null = null;
+  /** Menonton room online: mobil di layar ini tidak dikirim dan tidak ikut dihitung. */
+  public onlineSpectating = false;
+  /** Waktu lokal (ms) pemain online pertama finis; dasar batas tunggu pemain yang belum finis. */
+  private firstOnlineFinishAt: number | null = null;
+  /** Waktu lokal (ms) hitung mundur balapan ini dimulai; finis yang lebih tua milik balapan sebelumnya. */
+  public raceStartedAt = 0;
   public totalLaps = DEFAULT_TOTAL_LAPS;
   public circuitLengthMeters = 5793;
   public worldTrackLengthMeters = 0;
@@ -236,17 +301,44 @@ export class RaceSimulation {
   public gearboxMode: 'auto' | 'manual' = 'auto';
   public manualGear = 1;
   private trackCurvatures: number[] = [];
+  private trackHeadings: number[] = [];
   /** Tinggi garis tengah trek (m) per sampel lap; diisi SceneManager. Kosong = trek datar (tes). */
   private trackElevations: number[] = [];
-  private smoothSteer = 0;
+  /** Bit RUNOFF_* per sampel lap; diisi SceneManager. Kosong = rumput saja (tes). */
+  private runoff: Uint8Array = new Uint8Array(0);
+  /** State fisika mobil manual (juga dibaca HUD, audio & render: gigi, rpm, DRS, sudut bodi). */
+  public readonly car = createCarState();
+  private readonly carInput: CarInput = { steer: 0, throttle: 0, brake: 0 };
+  private readonly carEnv: CarEnv = {
+    grip: 1, massKg: CAR_MASS_KG, powerFactor: 1, capKmh: Infinity, dragPerS: 0,
+    ers: 'auto', battery: 0, manualGear: null, drsAllowed: false,
+  };
+  private readonly aiTrack = new AiTrack();
+  /** Turunan data trek untuk panduan pemain; dihitung ulang saat sirkuit berganti. */
+  private turns: Turn[] | null = null;
+  private guideTrack: AiTrack | null = null;
+  private readonly aiTraffic = new AiTraffic();
+  private readonly aiForm: DriverForm = { pace: 1, corner: 1, brakeM: 0 };
   /** Permukaan di bawah mobil manual & rasio pemakaian grip (0..>1), untuk audio/HUD. */
   public manualSurface: TrackSurface = 'asphalt';
   public manualGripUsage = 0;
 
-  public surfaceAt(laneOffset: number): TrackSurface {
+  /** Tanpa `t` (posisi lap) kerikil tidak diperhitungkan. */
+  public surfaceAt(laneOffset: number, t?: number): TrackSurface {
     const off = Math.abs(laneOffset);
     if (off <= this.trackHalfWidth - 0.8) return 'asphalt';
-    return off <= this.trackHalfWidth + KERB_WIDTH_M ? 'kerb' : 'grass';
+    if (off <= this.trackHalfWidth + KERB_WIDTH_M) return 'kerb';
+    const gravel = laneOffset > 0 ? RUNOFF_GRAVEL_RIGHT : RUNOFF_GRAVEL_LEFT;
+    return t !== undefined && this.runoffAt(t) & gravel ? 'gravel' : 'grass';
+  }
+
+  public setRunoff(bits: Uint8Array): void {
+    this.runoff = bits;
+  }
+
+  private runoffAt(t: number): number {
+    const n = this.runoff.length;
+    return n === 0 ? 0 : this.runoff[Math.floor((((t % 1) + 1) % 1) * n) % n];
   }
 
   /** Faktor grip ban: kompon × suhu × keausan. */
@@ -257,6 +349,8 @@ export class RaceSimulation {
 
   public setTrackCurvature(curvatures: number[]): void {
     this.trackCurvatures = curvatures;
+    this.turns = null;
+    this.guideTrack = null;
   }
 
   public setTrackElevation(heights: number[]): void {
@@ -284,7 +378,7 @@ export class RaceSimulation {
     return Math.max(0, Math.min(100, Math.round(pct)));
   }
 
-  /** Rusak berat atau roda lepas: mobil wajib pit dan diarahkan masuk pit otomatis. */
+  /** Rusak berat atau roda lepas: mobil wajib pit dan dibawa ke pit otomatis. */
   public static mustPit(d: Pick<DriverState, 'bodyDamage' | 'detachedWheel'>): boolean {
     return d.detachedWheel !== 'none' || RaceSimulation.integrityPct(d) <= MUST_PIT_INTEGRITY_PCT;
   }
@@ -305,27 +399,28 @@ export class RaceSimulation {
     return RaceSimulation.sampleLoop(this.trackCurvatures, t) / this.effectiveTrackLength();
   }
 
-  /** Kecepatan aman (km/h) di tikungan terketat dalam jarak pandang AI. */
-  private cornerSpeedKmh(t: number, gripFactor: number): number {
-    const len = this.effectiveTrackLength();
-    let k = 0;
-    for (const m of AI_LOOKAHEAD_M) k = Math.max(k, Math.abs(this.curvatureAt(t + m / len)));
-    if (k <= 1e-6) return Infinity;
-    // a = v²k = g(μ + v²/A)·f  =>  v² = gμf / (k - gf/A)
-    const denom = k - (G * gripFactor) / AERO_V2_PER_G;
-    if (denom <= 0) return Infinity;
-    return Math.sqrt((G * MECH_GRIP_G * gripFactor) / denom) * 3.6;
+  /** Arah trek (rad, searah `psi`) per sampel dari kurva yang digambar, supaya hidung mobil tidak bergoyang di layar. */
+  public setTrackHeading(headings: number[]): void {
+    this.trackHeadings = headings;
   }
 
-  /** Grip total (m/s²) per permukaan. */
-  public static surfaceGripAccel(surface: TrackSurface, speedMs: number, tyreFactor: number): number {
-    if (surface === 'grass') return RaceSimulation.gripAccel(speedMs, tyreFactor) * GRASS_GRIP_RATIO;
-    return RaceSimulation.gripAccel(speedMs, tyreFactor * (surface === 'kerb' ? KERB_GRIP : 1));
+  /** Belokan jalan (rad, positif = kiri) sepanjang `ds` meter simulasi dari posisi lap `t`. */
+  private trackTurn(t: number, ds: number): number {
+    if (this.trackHeadings.length === 0) return this.curvatureAt(t) * ds;
+    return wrapAngle(this.headingAt(t + ds / this.effectiveTrackLength()) - this.headingAt(t));
   }
 
-  /** Batas percepatan lateral (m/s²): grip mekanis + downforce yang naik dengan v². */
-  public static gripAccel(speedMs: number, gripFactor: number): number {
-    return G * (MECH_GRIP_G + (speedMs * speedMs) / AERO_V2_PER_G) * gripFactor;
+  private headingAt(t: number): number {
+    const h = this.trackHeadings;
+    const x = (((t % 1) + 1) % 1) * h.length;
+    const i = Math.floor(x) % h.length;
+    return h[i] + wrapAngle(h[(i + 1) % h.length] - h[i]) * (x - Math.floor(x));
+  }
+
+  /** Pengali grip permukaan relatif terhadap aspal. */
+  public static surfaceGripFactor(surface: TrackSurface): number {
+    if (surface === 'gravel') return GRAVEL_GRIP_RATIO;
+    return surface === 'grass' ? GRASS_GRIP_RATIO : surface === 'kerb' ? KERB_GRIP : 1;
   }
 
   public assignOnlineGridSlot(driverId: number, slotOffset: number): void {
@@ -365,14 +460,26 @@ export class RaceSimulation {
     d.fallDrop = 0;
     d.fallVelocity = 0;
     d.fallTimer = 0;
+    this.car.id = -1;
     this.crashCooldown.delete(d.id);
   }
 
   /** Samakan hitung mundur ke waktu yang sudah berlalu sejak host memulai (detik), untuk start serentak online. */
   public alignCountdown(elapsedSec: number): void {
     if (this.racePhase !== 'countdown' || !Number.isFinite(elapsedSec)) return;
+    this.raceStartedAt = Date.now() - elapsedSec * 1000;
     const target = Math.max(0, Math.min(this.countdownDurationSec, elapsedSec));
     if (Math.abs(target - this.countdownTimer) > 0.08) this.countdownTimer = target;
+  }
+
+  /** Mobil kemudi manual ini sedang memakai gigi mundur. */
+  public isReversing(driverId: number): boolean {
+    return this.car.id === driverId && this.car.reverse;
+  }
+
+  /** Jarak (m) mobil ini ke pintu pit. */
+  public metersToPitEntry(d: Pick<DriverState, 'trackT'>): number {
+    return ((this.pitEntryT - d.trackT + 1) % 1) * this.circuitLengthMeters;
   }
 
   /** Porsi lap per detik pada kecepatan tertentu (untuk proyeksi posisi pemain online). */
@@ -415,7 +522,11 @@ export class RaceSimulation {
     this.startLights = 0;
     this.countdownTimer = 0;
     this.lightsOutTimer = 0;
+    this.firstOnlineFinishAt = null;
+    this.raceStartedAt = Date.now();
+    this.car.id = -1;
     this.crashCooldown.clear();
+    this.aiTraffic.reset();
     const defaultCompounds: TyreCompound[] = ['M', 'S', 'M', 'H', 'M'];
 
     for (let i = 0; i < 20; i++) {
@@ -604,11 +715,57 @@ export class RaceSimulation {
         this.safetyCarT = (this.safetyCarT + BASE_LAP_PROGRESS_PER_SEC * 0.58 * dt) % 1;
       }
 
-      for (const d of this.drivers) {
-        this.updateDriver(d, dt);
+      this.aiTraffic.snapshot(this.drivers, this.circuitLengthMeters);
+      for (let i = 0; i < this.drivers.length; i++) {
+        this.updateDriver(this.drivers[i], i, dt);
       }
       this.checkCollisions(dt);
     }
+    this.checkOnlineFinish();
+  }
+
+  private isOnlineRace(): boolean {
+    return this.onlineDriverId !== null || this.onlineSpectating;
+  }
+
+  private onlinePlayers(): DriverState[] {
+    return this.drivers.filter((d) => d.id === this.onlineDriverId || d.isRemotePeer);
+  }
+
+  /** Online selesai saat semua pemain finis, atau batas tunggu setelah pemain pertama finis habis. */
+  private checkOnlineFinish(): void {
+    if (!this.isOnlineRace() || this.racePhase !== 'racing') return;
+    const players = this.onlinePlayers();
+    for (const p of players) {
+      if (p.finishedAt) this.firstOnlineFinishAt = Math.min(this.firstOnlineFinishAt ?? Infinity, p.finishedAt);
+    }
+    // Penonton bisa masuk sebelum data pemain tiba: tanpa pemain, balapan belum boleh dianggap selesai
+    const allFinished = players.length > 0 && this.onlinePlayersStillRacing() === 0;
+    if (allFinished || this.onlineSecondsLeft() === 0) this.endRace();
+  }
+
+  /** Sisa detik sampai balapan online ditutup; null = belum ada pemain yang finis. */
+  public onlineSecondsLeft(): number | null {
+    if (this.firstOnlineFinishAt === null) return null;
+    return Math.max(0, Math.ceil((this.firstOnlineFinishAt + ONLINE_FINISH_TIMEOUT_MS - Date.now()) / 1000));
+  }
+
+  /** Jumlah pemain (bukan AI) di room online yang belum finis, termasuk pemain ini. */
+  public onlinePlayersStillRacing(): number {
+    return this.onlinePlayers().filter((d) => d.lap <= this.totalLaps).length;
+  }
+
+  /** Keluar dari room: aturan balapan lokal berlaku lagi, jadi selesai bila sudah ada yang finis. */
+  public leaveOnlineRace(): void {
+    this.onlineDriverId = null;
+    this.onlineSpectating = false;
+    this.firstOnlineFinishAt = null;
+    if (this.racePhase === 'racing' && this.drivers.some((d) => d.lap > this.totalLaps)) this.endRace();
+  }
+
+  private endRace(): void {
+    this.racePhase = 'finished';
+    this.emitRadio(this.totalLaps, `CHECKERED FLAG! ${this.getStandings()[0].code} wins the race!`);
   }
 
   private checkCollisions(dt: number): void {
@@ -718,9 +875,7 @@ export class RaceSimulation {
     }
   }
 
-  private updateDriver(d: DriverState, dt: number): void {
-    if (d.lap > this.totalLaps) return;
-
+  private updateDriver(d: DriverState, index: number, dt: number): void {
     // Pemain lain dalam room online (serverless /lobby/sync) — interpolasi halus
     if (d.isRemotePeer) {
       if (d.pitState !== 'track') {
@@ -729,7 +884,7 @@ export class RaceSimulation {
           const limitT = d.pitState === 'pit_in' ? this.pitBoxT(d) : 1;
           d.targetPitT = Math.min(limitT, d.targetPitT + this.pitProgressPerSec(d.speedKmh) * dt);
         }
-        d.pitT += (d.targetPitT - d.pitT) * Math.min(1, dt * 6.5);
+        this.moveShownPeer(d, dt);
         return;
       }
       // Target ikut maju sesuai kecepatan peer di antara paket sync (tidak tertinggal ~250 ms + jaringan)
@@ -754,45 +909,38 @@ export class RaceSimulation {
       d.nextTyre = d.tyreCompound === 'S' ? 'M' : 'H';
     }
 
-    // Rusak berat: mobil otomatis diarahkan masuk pit (pemain tidak perlu menekan tombol pit atau mematikan Manual)
+    // Rusak berat: pit diminta otomatis, dan main.ts menyerahkan kemudi ke AI sampai servis selesai
     if (d.pitState === 'track' && !d.boxRequested && RaceSimulation.mustPit(d)) {
       d.boxRequested = true;
       if (d.isPlayer) {
-        this.emitRadio(d.lap, `${d.code} heavy damage. Pit this lap, the car will steer into the pits on its own.`);
+        this.emitRadio(d.lap, `${d.code} heavy damage. Box this lap, the car will drive itself to the pits.`);
       }
     }
 
     if (d.pitState !== 'track') {
+      if (this.car.id === d.id) this.car.id = -1;
       this.updatePitSequence(d, dt);
       return;
     }
 
     const paceCfg = PACE_FACTOR[d.pace];
     const compoundFactor = COMPOUND_SPEED_FACTOR[d.tyreCompound];
-    const wearPenalty = d.tyreLife < 20 ? 0.91 : 1.0 - (100 - d.tyreLife) * 0.0005;
-    const isWetTyre = d.tyreCompound === 'I' || d.tyreCompound === 'W';
-    const weatherPenalty =
-      this.waterPct > 28 && !isWetTyre ? 0.84 : this.waterPct < 10 && isWetTyre ? 0.91 : 1.0;
+    const wearPenalty = RaceSimulation.wearPenalty(d);
+    const weatherPenalty = this.weatherPenalty(d);
     const scFactor = this.safetyCarActive ? 0.58 : 1.0;
 
-    let ersBoost = 1.0;
-    if (d.ersMode === 'overtake' && d.ersBattery > 5) {
-      ersBoost = 1.035;
-      d.ersBattery = Math.max(0, d.ersBattery - 3.2 * dt);
-    } else if (d.ersMode === 'harvest') {
-      ersBoost = 0.975;
-      d.ersBattery = Math.min(100, d.ersBattery + 2.8 * dt);
-    } else {
-      d.ersBattery = Math.min(100, Math.max(15, d.ersBattery + (Math.sin(d.trackT * 12) * 0.6) * dt));
-    }
-
     const damageFactor = (1 - d.bodyDamage * 0.25) * (d.detachedWheel !== 'none' ? 0.52 : 1.0);
-    const aiVariation = d.isPlayer ? 1.0 : 0.985 + ((d.id % 7) * 0.004);
-    const targetAiSpeed = 298 * paceCfg.speed * compoundFactor * wearPenalty * weatherPenalty * scFactor * ersBoost * damageFactor * aiVariation;
     let speedKmh = d.speedKmh;
+    /** Jarak tempuh mobil manual dari fisika (m); null = pakai kecepatan akhir. */
+    let drivenM: number | null = null;
 
     const isManualCar = this.manualDriveEnabled && this.manualDriverId === d.id;
-    if (isManualCar) {
+    if (!isManualCar && this.car.id === d.id) this.car.id = -1;
+    if (isManualCar && d.fallTimer > 0) {
+      // Menunggu dievakuasi marshal: diam total
+      speedKmh = 0;
+      d.lateralVelocity = 0;
+    } else if (isManualCar) {
       // Efek kerusakan: mobil menarik ke sisi roda yang lepas/lecet + getaran setir
       if ((d.detachedWheel !== 'none' || d.bodyDamage > 0.25) && speedKmh > 15) {
         const pullStrength = d.detachedWheel !== 'none' ? 3.2 : 0.9;
@@ -801,87 +949,32 @@ export class RaceSimulation {
           d.spinVelocity += Math.sin(performance.now() * 0.022) * 0.9 * dt;
         }
       }
-      // Belok seperti mobil asli (bukan geser menyamping): diam = tidak geser, bergerak = hidung berputar & melengkung
-      const steerDelta = this.manualSteer - this.smoothSteer;
-      const towardCenter = Math.abs(this.manualSteer) < Math.abs(this.smoothSteer) || Math.sign(this.manualSteer) !== Math.sign(this.smoothSteer);
-      const maxStep = (towardCenter ? STEER_RATE_OUT : STEER_RATE_IN) * dt;
-      this.smoothSteer += Math.max(-maxStep, Math.min(maxStep, steerDelta));
-      // Grip permukaan: aspal/kerb dapat downforce, rumput hanya gesek rendah
-      const surface = this.surfaceAt(d.laneOffset);
-      this.manualSurface = surface;
-      const tyreFactor = RaceSimulation.tyreGrip(d.tyreCompound, d.tyreTemp, wearPenalty) * weatherPenalty;
-      const grip = RaceSimulation.surfaceGripAccel(surface, speedKmh / 3.6, tyreFactor);
-      let lateralUsed = 0;
-      if (speedKmh >= 3) {
-        // Handling berbasis grip: setir meminta percepatan lateral, ban hanya sanggup sebatas grip.
-        // Tikungan mendorong mobil ke luar (v²·κ); pemain wajib menyetir & mengerem agar tetap di jalur.
-        const v = speedKmh / 3.6;
-        const steerAccel = this.smoothSteer * grip;
-        const cornerAccel = v * v * this.curvatureAt(d.trackT);
-        const slip = Math.abs(cornerAccel) > grip;
-        lateralUsed = Math.min(grip, Math.max(Math.abs(cornerAccel), Math.abs(steerAccel)));
-        // Rem keras ikut memakai grip (lingkaran gesek sederhana)
-        this.manualGripUsage = Math.hypot(Math.max(Math.abs(cornerAccel), Math.abs(steerAccel)), this.manualBrake * grip * 0.6) / grip;
-        // Ban hanya mendorong sebesar yang diminta setir (maks = grip). Di luar batas grip, ban melewati
-        // puncak slip angle dan cengkeramannya turun (understeer): mobil melebar sebesar v²κ − gaya ban.
-        // Dulu ban tetap menarik penuh ke dalam meski setir lurus, jadi mobil seolah menikung sendiri.
-        const tyreAccel = slip ? steerAccel * SATURATED_GRIP_KEEP : steerAccel;
-        const netAccel = tyreAccel + cornerAccel * (1 - CORNER_ASSIST);
-        d.lateralVelocity += netAccel * dt;
-        const maxLat = v * MAX_SLIP_RATIO;
-        d.lateralVelocity = Math.max(-maxLat, Math.min(maxLat, d.lateralVelocity));
-        const speedRamp = Math.min(1, speedKmh / 50);
-        d.headingOffset = -Math.atan2(d.lateralVelocity, v) - this.smoothSteer * 0.08 * speedRamp;
-        // Ban yang slip menggerus kecepatan (scrub)
-        if (slip) speedKmh = Math.max(0, speedKmh - SLIP_SCRUB_KMH_PER_S * dt);
-      } else {
-        d.headingOffset = 0;
-        this.manualGripUsage = 0;
-      }
-
-      // Lingkaran gesek: grip yang tersisa setelah menikung membatasi rem & traksi (rumput = rem panjang, ban spin)
-      const longGripKmhPerS = Math.sqrt(Math.max(0, grip * grip - lateralUsed * lateralUsed)) * 3.6;
-      if (this.manualBrake > 0) {
-        const brakeDecel = Math.min(BRAKE_MAX_KMH_PER_S * this.manualBrake, Math.max(longGripKmhPerS, 8));
-        speedKmh = Math.max(0, speedKmh - brakeDecel * dt);
-      } else if (this.manualThrottle > 0) {
-        const gearCaps = [0, 78, 124, 168, 208, 246, 280, 310, 345];
-        const baseMax = this.gearboxMode === 'manual' ? gearCaps[this.manualGear] : 340;
-        const maxManualSpeed = baseMax * weatherPenalty * scFactor * damageFactor;
-        const accelKmhPerSec = Math.min(Math.max(22, 68 * (1 - speedKmh / 390)), Math.max(longGripKmhPerS, 6));
-        speedKmh = Math.min(maxManualSpeed, speedKmh + accelKmhPerSec * this.manualThrottle * dt);
-      } else {
-        // Default tanpa throttle: perlambatan natural (drag + engine braking)
-        speedKmh = Math.max(0, speedKmh - 48 * dt);
-      }
-
-      // Area pinggir trek / rumput: tanpa efek tabrakan dinding, batas lebar lembut
-      const grassLimit = this.trackHalfWidth + 6.5;
-      if (Math.abs(d.laneOffset) > grassLimit) {
-        d.laneOffset = Math.sign(d.laneOffset) * grassLimit;
-      }
-      // Rumput menghambat laju secara alami (tanpa batas kecepatan kaku)
-      if (this.surfaceAt(d.laneOffset) === 'grass') {
-        speedKmh = Math.max(0, speedKmh - speedKmh * GRASS_DRAG_PER_S * dt);
-      }
+      const tyreGrip = RaceSimulation.tyreGrip(d.tyreCompound, d.tyreTemp, wearPenalty) * weatherPenalty;
+      const limit = weatherPenalty * scFactor * damageFactor;
+      drivenM = this.driveManualCar(d, dt, tyreGrip, paceCfg.speed ** 2 * damageFactor, limit < 1 ? LIMITED_TOP_KMH * limit : Infinity);
+      speedKmh = this.car.lastSpeedKmh;
     } else {
-      // AI mengerem sebelum tikungan: kecepatan target dibatasi kecepatan tikung di depan
-      const aiTarget = Math.min(targetAiSpeed, this.cornerSpeedKmh(d.trackT, wearPenalty * weatherPenalty));
-      speedKmh = speedKmh + (aiTarget - speedKmh) * Math.min(1, dt * 3.5);
-      // Mobil yang baru diambil alih dari pemain: luruskan hidung & kembali ke aspal
-      d.headingOffset *= Math.exp(-4 * dt);
-      const aiLaneLimit = Math.max(0, this.trackHalfWidth - AI_LANE_MARGIN_M);
-      if (Math.abs(d.laneOffset) > aiLaneLimit && d.fallDrop === 0) {
-        const excess = d.laneOffset - Math.sign(d.laneOffset) * aiLaneLimit;
-        d.laneOffset -= excess * Math.min(1, dt * 1.5);
+      let ersBoost = 1.0;
+      if (d.ersMode === 'overtake' && d.ersBattery > 5) {
+        ersBoost = 1.035;
+        d.ersBattery = Math.max(0, d.ersBattery - 3.2 * dt);
+      } else if (d.ersMode === 'harvest') {
+        ersBoost = 0.975;
+        d.ersBattery = Math.min(100, d.ersBattery + 2.8 * dt);
+      } else {
+        d.ersBattery = Math.min(100, Math.max(15, d.ersBattery + (Math.sin(d.trackT * 12) * 0.6) * dt));
       }
+      speedKmh = this.driveAiCar(
+        d, index, dt,
+        298 * paceCfg.speed * compoundFactor * wearPenalty * weatherPenalty * scFactor * ersBoost * damageFactor,
+        wearPenalty * weatherPenalty
+      );
     }
 
-    // Integrasi pantulan lateral & yaw/fishtail (spring-return counter-steer)
-    if (Math.abs(d.lateralVelocity) > 0.02) {
+    // Integrasi pantulan lateral & yaw/fishtail (spring-return counter-steer). Mobil manual diintegrasi di CarPhysics.
+    if (!isManualCar && Math.abs(d.lateralVelocity) > 0.02) {
       d.laneOffset += d.lateralVelocity * dt;
-      // Mobil manual tidak diluruskan otomatis: arah bertahan sampai pemain mengoreksi setir
-      if (!isManualCar) d.lateralVelocity *= Math.exp(-5.2 * dt);
+      d.lateralVelocity *= Math.exp(-5.2 * dt);
       if (Math.abs(d.lateralVelocity) < 0.02) d.lateralVelocity = 0;
     }
     if (Math.abs(d.spinAngle) > 0.002 || Math.abs(d.spinVelocity) > 0.002) {
@@ -925,15 +1018,13 @@ export class RaceSimulation {
     }
     speedKmh = this.applyTrackEdge(d, speedKmh, dt);
 
-    const speedMs = speedKmh / 3.6;
-    const effectiveLength = this.worldTrackLengthMeters > 0 ? this.worldTrackLengthMeters : this.circuitLengthMeters;
-    const progressDelta = (speedMs / effectiveLength) * dt;
+    const progressDelta = (drivenM ?? (speedKmh / 3.6) * dt) / this.effectiveTrackLength();
 
     const prevT = d.trackT;
-    d.trackT = (d.trackT + progressDelta) % 1;
+    d.trackT = (((d.trackT + progressDelta) % 1) + 1) % 1;
     d.totalProgress += progressDelta;
 
-    if (d.trackT < prevT) this.crossFinishLine(d);
+    if (progressDelta > 0 && d.trackT < prevT) this.crossFinishLine(d);
 
     // Simpan presisi penuh: pembulatan per frame menelan akselerasi kecil (mobil diam di rumput tak bisa jalan di 60 fps)
     d.speedKmh = speedKmh;
@@ -942,32 +1033,191 @@ export class RaceSimulation {
     d.fuelKg = Math.max(0.5, d.fuelKg - 0.11 * paceCfg.fuel * dt);
 
     // Masuk pit lane jika box diminta dan melewati titik masuk pit
-    if (d.boxRequested && prevT < this.pitEntryT && d.trackT >= this.pitEntryT) {
+    if (d.boxRequested && progressDelta > 0 && prevT < this.pitEntryT && d.trackT >= this.pitEntryT) {
+      // Pintu pit ada di sisi kanan; pemain harus mengarahkan mobilnya sendiri ke sana
+      if (isManualCar && (d.laneOffset < 0 || Math.abs(d.headingOffset) > PIT_ENTRY_MAX_YAW)) {
+        this.emitRadio(d.lap, `${d.code} missed the pit entry. Keep right next lap.`);
+        return;
+      }
+      const gapT = this.pitGapT();
+      const atEntry = this.drivers.find((o) => o !== d && o.pitState === 'pit_in' && o.pitT < gapT);
+      if (atEntry) {
+        // Mulut pit masih terisi: tahan sesaat di pintu masuk supaya tidak menumpuk
+        d.trackT = prevT;
+        d.totalProgress -= progressDelta;
+        d.speedKmh = Math.min(speedKmh, atEntry.speedKmh);
+        return;
+      }
       d.pitState = 'pit_in';
       d.pitT = 0;
       d.boxRequested = false;
-      d.speedKmh = 80;
     }
   }
 
+  /** Racing line di posisi lap `t` (m dari garis tengah, positif = kanan). */
+  public guideLane(t: number): number {
+    this.ensureAiTrack();
+    return this.aiTrack.lineAt(t);
+  }
+
+  /** Kecepatan aman (m/s) untuk panduan pemain di posisi lap `t`, sudah termasuk jarak rem ke tikungan berikutnya. */
+  public guideSpeed(d: DriverState, t: number): number {
+    if (!this.guideTrack) {
+      const len = this.effectiveTrackLength();
+      const n = this.trackCurvatures.length;
+      // Di sisi dalam tikungan radiusnya lebih kecil daripada di garis tengah; terasa di hairpin sempit
+      const onLine = this.trackCurvatures.map((k, i) => k / Math.max(MIN_ARC_RATIO, 1 + (k / len) * this.guideLane(i / n) * WORLD_SCALE));
+      this.guideTrack = new AiTrack();
+      this.guideTrack.ensure(onLine, len, this.trackHalfWidth, AI_LANE_MARGIN_M);
+    }
+    const grip = RaceSimulation.tyreGrip(d.tyreCompound, d.tyreTemp, RaceSimulation.wearPenalty(d)) * this.weatherPenalty(d);
+    return this.guideTrack.speedAt(t, grip * GUIDE_GRIP_SHARE);
+  }
+
+  /** Tikungan yang sedang atau akan dilewati dari posisi lap `t`. */
+  public nextTurn(t: number): ReturnType<typeof nextTurn> {
+    this.turns ??= findTurns(this.trackCurvatures, this.effectiveTrackLength());
+    return nextTurn(this.turns, t);
+  }
+
+  private ensureAiTrack(): void {
+    this.aiTrack.ensure(this.trackCurvatures, this.effectiveTrackLength(), this.trackHalfWidth, AI_LANE_MARGIN_M);
+  }
+
+  private static wearPenalty(d: DriverState): number {
+    return d.tyreLife < 20 ? 0.91 : 1.0 - (100 - d.tyreLife) * 0.0005;
+  }
+
+  private weatherPenalty(d: DriverState): number {
+    const isWetTyre = d.tyreCompound === 'I' || d.tyreCompound === 'W';
+    return this.waterPct > 28 && !isWetTyre ? 0.84 : this.waterPct < 10 && isWetTyre ? 0.91 : 1.0;
+  }
+
+  /** Kecepatan & lajur mobil AI (lihat AiDriver). Mengembalikan kecepatan baru (km/h). */
+  private driveAiCar(d: DriverState, index: number, dt: number, topKmh: number, grip: number): number {
+    const len = this.effectiveTrackLength();
+    const limit = Math.max(0, this.trackHalfWidth - AI_LANE_MARGIN_M);
+    this.ensureAiTrack();
+    const form = driverForm(d.id, d.lap, this.aiForm);
+    // Mobil pemain yang sedang disetir AI tanpa variasi kemampuan
+    if (d.isPlayer) {
+      form.pace = 1;
+      form.corner = 1;
+      form.brakeM = 0;
+    }
+    const v = d.speedKmh / 3.6;
+    const carGrip = grip * form.corner;
+    let desired = Math.min(
+      (topKmh * form.pace) / 3.6,
+      this.aiTrack.speedAt(d.trackT + (v * dt + form.brakeM) / len, carGrip)
+    );
+    // Mau masuk pit: sudah melambat ke batas pit saat tiba di pintu masuk
+    if (d.boxRequested) {
+      const toEntryM = ((this.pitEntryT - d.trackT + 1) % 1) * len;
+      desired = Math.min(desired, Math.sqrt((PIT_LIMIT_KMH / 3.6) ** 2 + 2 * PIT_APPROACH_BRAKE_MS2 * toEntryM));
+    }
+    const merge = d.lap > 1 ? 1 : Math.max(0, Math.min(1, (d.totalProgress * len) / AI_MERGE_M));
+    const line = d.laneOffset + (this.aiTrack.lineAt(d.trackT) - d.laneOffset) * merge;
+    const traffic = this.aiTraffic;
+    traffic.plan(index, desired, line, limit, this.circuitLengthMeters / len, this.safetyCarActive, dt);
+    const next = aiSpeed(v, Math.min(desired, traffic.maxSpeed), carGrip, dt);
+    const lane = d.fallDrop === 0 ? aiSteer(d.laneOffset, traffic.lane, next, traffic.manoeuvre, dt) : d.laneOffset;
+    // Hidung mengikuti arah gerak (positif = kiri) supaya pindah lajur tidak terlihat bergeser menyamping
+    const yaw = dt > 0 ? -Math.atan2((lane - d.laneOffset) / dt, Math.max(next, 8)) : 0;
+    d.headingOffset += (yaw - d.headingOffset) * Math.min(1, dt * 6);
+    d.laneOffset = lane;
+    return next * 3.6;
+  }
+
+  /** Fisika mobil manual dalam substep tetap. Mengembalikan jarak tempuh (m). */
+  private driveManualCar(d: DriverState, dt: number, tyreGrip: number, powerFactor: number, capKmh: number): number {
+    const car = this.car;
+    const env = this.carEnv;
+    const input = this.carInput;
+    const len = this.effectiveTrackLength();
+    syncCar(car, d, this.curvatureAt(d.trackT));
+    input.steer = this.manualSteer;
+    input.throttle = this.manualThrottle;
+    input.brake = this.manualBrake;
+    env.massKg = CAR_MASS_KG + d.fuelKg;
+    env.powerFactor = powerFactor;
+    env.capKmh = capKmh;
+    env.ers = d.ersMode;
+    env.battery = d.ersBattery;
+    env.manualGear = this.gearboxMode === 'manual' ? this.manualGear : null;
+    env.drsAllowed = this.drsAllowed(d);
+
+    const steps = Math.max(1, Math.ceil(dt / PHYSICS_DT - 1e-6));
+    const h = dt / steps;
+    let dist = 0;
+    // Dunia digambar 1/WORLD_SCALE kali jarak simulasi; gerak menyamping ikut skala itu supaya garis lurus tetap lurus
+    const drawn = this.worldTrackLengthMeters > 0 ? 1 / WORLD_SCALE : 1;
+    for (let i = 0; i < steps; i++) {
+      const t = d.trackT + dist / len;
+      const surface = this.surfaceAt(d.laneOffset, t);
+      this.manualSurface = surface;
+      env.grip = tyreGrip * RaceSimulation.surfaceGripFactor(surface);
+      env.dragPerS = surface === 'gravel' ? GRAVEL_DRAG_PER_S : surface === 'grass' ? GRASS_DRAG_PER_S : 0;
+      d.lateralVelocity = stepCar(car, input, env, h);
+      d.laneOffset += d.lateralVelocity * h * drawn;
+      // Maju menurut arah jalan; sisi luar tikungan menempuh jarak lebih panjang
+      const along = car.vx * Math.cos(car.psi) - car.vy * Math.sin(car.psi);
+      const ds = (along * h) / Math.max(MIN_ARC_RATIO, 1 + (d.laneOffset * this.curvatureAt(t)) / drawn);
+      // Jalan berbelok di bawah mobil, mobilnya sendiri tidak ikut berputar
+      car.psi = wrapAngle(car.psi - this.trackTurn(t, ds));
+      dist += ds;
+    }
+    d.ersBattery = env.battery;
+    d.headingOffset = car.psi;
+    this.manualGripUsage = car.gripUsage;
+    car.lastSpeedKmh = Math.hypot(car.vx, car.vy) * 3.6;
+    car.lastLateral = d.lateralVelocity;
+    car.lastHeading = d.headingOffset;
+    return dist;
+  }
+
+  private drsAllowed(d: DriverState): boolean {
+    if (this.rainActive || this.safetyCarActive || this.waterPct >= DRS_MAX_WATER_PCT) return false;
+    if (d.speedKmh < DRS_MIN_KMH || this.surfaceAt(d.laneOffset) !== 'asphalt') return false;
+    const len = this.effectiveTrackLength();
+    return DRS_LOOKAHEAD_M.every((m) => Math.abs(this.curvatureAt(d.trackT + m / len)) < DRS_MAX_CURVATURE);
+  }
+
+  private tyreWallAt(d: DriverState): boolean {
+    return (this.runoffAt(d.trackT) & (d.laneOffset > 0 ? RUNOFF_TYRES_RIGHT : RUNOFF_TYRES_LEFT)) !== 0;
+  }
+
   /**
-   * Batas samping trek. Di jembatan berpagar (elevasi >= FENCE_MIN_ELEVATION_M) mobil memantul dari pagar.
+   * Batas samping trek. Di jembatan berpagar (elevasi >= FENCE_MIN_ELEVATION_M) mobil memantul dari pagar,
+   * dan mobil manual juga memantul (lebih empuk) dari dinding ban.
    * Di tanjakan tanpa pagar, mobil yang melewati tepi kerb jatuh ke tanah, lalu dievakuasi ke tepi trek.
    * Mengembalikan kecepatan baru.
    */
   private applyTrackEdge(d: DriverState, speedKmh: number, dt: number): number {
     const elevation = this.elevationAt(d.trackT);
     const fenced = elevation >= FENCE_MIN_ELEVATION_M && d.fallDrop === 0;
-    const outerLimit = this.trackHalfWidth + (fenced ? FENCE_INNER_M : 6.5);
+    const manual = this.manualDriveEnabled && this.manualDriverId === d.id;
+    const inTunnel = (this.runoffAt(d.trackT) & RUNOFF_TUNNEL) !== 0;
+    const wall = fenced ? BRIDGE_FENCE : inTunnel ? TUNNEL_WALL : !manual || d.fallDrop > 0 ? null : this.tyreWallAt(d) ? TYRE_WALL : BARRIER;
     const sign = Math.sign(d.laneOffset) || 1;
+    const onPhysics = manual && this.car.id === d.id;
+    // Mobil yang menyerong menyentuh pembatas lebih dulu dengan hidung atau ekornya
+    const reach = onPhysics
+      ? CAR_HALF_LENGTH_M * Math.abs(Math.sin(this.car.psi)) - CAR_HALF_WIDTH_M * (1 - Math.abs(Math.cos(this.car.psi)))
+      : 0;
+    const outerLimit = this.trackHalfWidth + (wall?.limitM ?? RUNOFF_LIMIT_M) - reach;
     if (Math.abs(d.laneOffset) > outerLimit) {
       d.laneOffset = sign * outerLimit;
-      if (d.lateralVelocity * sign > 0) {
-        const impactMs = Math.abs(d.lateralVelocity);
-        d.lateralVelocity = fenced ? -d.lateralVelocity * FENCE_BOUNCE : 0;
-        if (fenced) {
-          speedKmh = Math.max(0, speedKmh - impactMs * FENCE_SCRUB_KMH_PER_MS);
-          d.bodyDamage = Math.min(1, d.bodyDamage + impactMs * FENCE_DAMAGE_PER_MS);
+      const impactMs = d.lateralVelocity * sign;
+      if (impactMs > 0) {
+        d.lateralVelocity = wall ? -d.lateralVelocity * wall.bounce : 0;
+        if (wall) {
+          if (impactMs > MIN_DAMAGE_IMPACT_MS) d.bodyDamage = Math.min(1, d.bodyDamage + impactMs * wall.damagePerMs);
+          if (onPhysics) {
+            speedKmh = hitWall(this.car, sign, impactMs, wall.bounce, WALL_FRICTION);
+            if (speedKmh < STUCK_KMH && impactMs > MIN_DAMAGE_IMPACT_MS) this.emitRadio(d.lap, 'Into the barrier! Release the brake, then hold it to reverse.');
+          }
+          else speedKmh = Math.max(0, speedKmh - impactMs * wall.scrubKmhPerMs);
         }
       }
     }
@@ -1004,12 +1254,24 @@ export class RaceSimulation {
   }
 
   private updatePitSequence(d: DriverState, dt: number): void {
+    d.headingOffset *= Math.exp(-PIT_STRAIGHTEN_PER_S * dt);
     if (d.pitState === 'pit_out') {
       // Keluar dari teluk ke jalan pit. Mobil pemain berhenti di pintu keluar sampai pemain tekan gas
       const isManualCar = this.manualDriveEnabled && this.manualDriverId === d.id;
-      const go = !isManualCar || this.manualThrottle > 0 || d.pitT < PIT_EXIT_HOLD_T;
+      const braking = isManualCar && this.manualBrake > 0;
+      const go = !braking && (!isManualCar || this.manualThrottle > 0 || d.pitT < PIT_EXIT_HOLD_T);
       d.speedKmh = go ? Math.min(PIT_LIMIT_KMH, d.speedKmh + 60 * dt) : Math.max(0, d.speedKmh - 120 * dt);
-      d.pitT += this.pitProgressPerSec(d.speedKmh) * dt;
+      const follow = this.pitFollow(d);
+      let limitT = follow.t;
+      let limitKmh = follow.kmh;
+      // Lampu merah pintu keluar; yang sudah melewati titik tunggu jalan terus
+      if (d.pitT <= PIT_EXIT_HOLD_T && this.pitExitBlocked(d)) {
+        limitT = Math.min(limitT, PIT_EXIT_HOLD_T);
+        limitKmh = Math.min(limitKmh, this.pitBrakeKmh(PIT_EXIT_HOLD_T - d.pitT, 0));
+      }
+      if (d.isPlayer && d.speedKmh > 1 && limitKmh < 1 && limitT === PIT_EXIT_HOLD_T) this.emitRadio(d.lap, 'Red light at the pit exit. Wait for traffic to clear.');
+      d.speedKmh = Math.min(d.speedKmh, limitKmh);
+      d.pitT = Math.max(d.pitT, Math.min(limitT, d.pitT + this.pitProgressPerSec(d.speedKmh) * dt));
       if (d.pitT >= 1.0) this.exitPitLane(d);
       return;
     }
@@ -1021,8 +1283,11 @@ export class RaceSimulation {
       // Mengerem menuju titik berhenti: v = sqrt(2·a·jarak), minimal kecepatan merayap supaya pasti sampai
       const metersPerT = 1 / (this.pitProgressPerSec(3.6) || 1);
       const distM = Math.max(0, stopT - d.pitT) * metersPerT;
-      d.speedKmh = distM > 0 ? Math.min(PIT_LIMIT_KMH, Math.max(PIT_CRAWL_KMH, Math.sqrt(2 * PIT_BRAKE_MS2 * distM) * 3.6)) : 0;
-      d.pitT = Math.min(Math.max(d.pitT, stopT), d.pitT + this.pitProgressPerSec(d.speedKmh) * dt);
+      const toStop = distM > 0 ? Math.min(PIT_LIMIT_KMH, Math.max(PIT_CRAWL_KMH, Math.sqrt(2 * PIT_BRAKE_MS2 * distM) * 3.6)) : 0;
+      const follow = this.pitFollow(d);
+      const target = Math.min(toStop, follow.kmh);
+      d.speedKmh = Math.max(target, d.speedKmh - PIT_ENTRY_BRAKE_MS2 * 3.6 * dt);
+      d.pitT = Math.max(d.pitT, Math.min(stopT, follow.t, d.pitT + this.pitProgressPerSec(d.speedKmh) * dt));
       if (!waiting && d.pitT >= boxT) {
         d.pitT = boxT;
         d.pitState = 'pit_box';
@@ -1046,19 +1311,9 @@ export class RaceSimulation {
         }
       }
       if (d.pitTimer <= 0) {
-        // Tiap tim punya teluk sendiri, jadi servis tim lain tidak berpengaruh. Pelepasan hanya ditahan bila ada
-        // mobil lewat di jalan pit tepat di belakang, dan dibatasi PIT_MAX_HOLD_SEC agar tidak pernah macet.
-        const gapT = this.pitProgressPerSec(3.6) * PIT_RELEASE_GAP_M;
-        const approachingCar =
-          d.pitTimer > -PIT_MAX_HOLD_SEC &&
-          this.drivers.some(
-            (other) =>
-              other.teamIndex !== d.teamIndex &&
-              (other.pitState === 'pit_out' || (other.pitState === 'pit_in' && this.pitBoxT(other) > d.pitT)) &&
-              other.pitT > d.pitT - gapT &&
-              other.pitT <= d.pitT
-          );
-        if (approachingCar) {
+        // Ditahan selama ada mobil melaju di jalan pit yang sudah terlalu dekat untuk berhenti di belakang mobil ini.
+        // Mobil yang diam tidak menahan, jadi tidak mungkin saling tunggu.
+        if (this.pitTrafficAtBox(d)) {
           if (d.isPlayer) {
             this.emitRadio(d.lap, `${d.code} holding in the pit box for pit lane traffic.`);
           }
@@ -1100,12 +1355,13 @@ export class RaceSimulation {
   /** Dipanggil saat mobil melewati garis finis (di trek atau lewat pit lane), setelah `totalProgress` diperbarui. */
   private crossFinishLine(d: DriverState): void {
     // Grid ada di belakang garis: lintasan pertama setelah start (progres ~0) memulai lap 1, belum menyelesaikannya
-    if (d.totalProgress < 0.5) return;
-    d.lap = Math.min(this.totalLaps + 1, d.lap + 1);
-    if (d.lap > this.totalLaps && this.racePhase === 'racing') {
-      this.racePhase = 'finished';
-      this.emitRadio(this.totalLaps, `CHECKERED FLAG! ${d.code} crosses the finish line!`);
-    }
+    // Yang sudah finis boleh terus berjalan (tidak menghalangi garis finis) tanpa menambah lap
+    // Mundur melewati garis lalu maju lagi juga tidak menambah lap
+    if (d.totalProgress < d.lap - 0.5 || d.lap > this.totalLaps) return;
+    d.lap++;
+    if (d.lap <= this.totalLaps) return;
+    d.finishedAt = Date.now();
+    if (this.racePhase === 'racing' && !this.isOnlineRace()) this.endRace();
   }
 
   /** Titik berhenti (pitT) di teluk tim mobil ini. */
@@ -1142,12 +1398,131 @@ export class RaceSimulation {
     );
   }
 
+  private static pitKmh(d: DriverState): number {
+    return d.isRemotePeer ? (d.pitShownKmh ?? 0) : d.speedKmh;
+  }
+
+  /** Mobil melaju di jalan pit yang sudah terlalu dekat untuk berhenti di belakang mobil yang keluar dari teluk ini. */
+  private pitTrafficAtBox(d: DriverState): boolean {
+    const metersPerT = this.pitMetersPerT();
+    return this.drivers.some((other) => {
+      const kmh = RaceSimulation.pitKmh(other);
+      if (other.teamIndex === d.teamIndex || kmh < 1 || other.pitT > d.pitT) return false;
+      if (other.pitState !== 'pit_out' && !(other.pitState === 'pit_in' && this.pitBoxT(other) > d.pitT)) return false;
+      const stopM = (kmh / 3.6) ** 2 / (2 * PIT_BRAKE_MS2);
+      return (d.pitT - other.pitT) * metersPerT < stopM + PIT_GAP_M * PIT_WORLD_SCALE;
+    });
+  }
+
+  /**
+   * Keadaan pit pemain lain dari jaringan. Laporannya tetap jadi sasaran, tapi mobil di layar ini mengikuti aturan jalan
+   * pit yang sama dengan mobil lokal: laporan yang tertunda, atau teluk yang berbeda di tiap layar, bisa menumpuk mobil.
+   */
+  public syncPeerPit(d: DriverState, state: PitState, sharedT: number): void {
+    const reported = this.fromSharedPitT(d, sharedT);
+    if (state !== 'track' && d.pitState === 'track') {
+      const slot = this.freePitSlot(d, state, reported);
+      if (slot < 0) {
+        // Mulut pit masih terisi: tunggu di pintu masuk sampai laporan berikutnya
+        d.targetTrackT = this.pitEntryT;
+        d.speedKmh = 0;
+        return;
+      }
+      d.pitT = slot;
+      d.pitShownKmh = 0;
+    }
+    if (state === 'pit_box' && d.pitState !== 'pit_box') d.pitTimer = PIT_STOP_DURATION_SEC;
+    d.targetPitT = reported;
+    if (state === 'pit_out' && d.pitState === 'pit_box' && this.pitTrafficAtBox(d)) return;
+    d.pitState = state;
+  }
+
+  /** Tempat kosong terdekat di `t` atau di belakangnya; -1 bila jalan pit penuh sampai pintu masuk. */
+  private freePitSlot(d: DriverState, state: PitState, t: number): number {
+    const gapT = this.pitGapT();
+    const probe = { ...d, pitState: state };
+    for (let moved = true; moved; ) {
+      moved = false;
+      for (const o of this.drivers) {
+        if (o.id === d.id || o.pitState === 'track' || Math.abs(o.pitT - t) >= gapT * (1 - 1e-6)) continue;
+        if (Math.abs(this.pitLateral(probe, t) - this.pitLateral(o, o.pitT)) >= PIT_SAME_LANE_BLEND) continue;
+        t = o.pitT - gapT;
+        moved = true;
+      }
+    }
+    return t < 0 ? -1 : t;
+  }
+
+  /** Mobil pemain lain mengejar posisi laporannya tanpa menembus mobil di depannya. */
+  private moveShownPeer(d: DriverState, dt: number): void {
+    const follow = this.pitFollow(d);
+    const before = d.pitT;
+    const step = Math.min((d.targetPitT - d.pitT) * Math.min(1, dt * 6.5), this.pitProgressPerSec(Math.min(PEER_CATCH_UP_KMH, follow.kmh)) * dt);
+    // Teluk masih dipakai rekan setim di layar ini: antre di belakangnya
+    const boxT = this.pitBoxT(d);
+    const queueT = before < boxT && this.isTeamBayBusy(d) ? boxT - this.pitQueueT : Infinity;
+    d.pitT = Math.max(before, Math.min(follow.t, queueT, before + step));
+    d.pitShownKmh = dt > 0 ? ((d.pitT - before) / dt / this.pitProgressPerSec(3.6)) * 3.6 : 0;
+  }
+
+  private pitMetersPerT(): number {
+    return 1 / (this.pitProgressPerSec(3.6) || 1);
+  }
+
+  private pitGapT(): number {
+    return (PIT_GAP_M * PIT_WORLD_SCALE) / this.pitMetersPerT();
+  }
+
+  /** Porsi melipir ke teluk bila mobil berada di `pitT`. Mobil yang keluar teluk dianggap sudah mengambil jalan pit. */
+  private pitLateral(d: DriverState, pitT: number): number {
+    if (d.pitState === 'pit_out') return 0;
+    return pitBayBlend(((pitT - this.pitBoxT(d)) * this.pitMetersPerT()) / PIT_WORLD_SCALE);
+  }
+
+  /** v = sqrt(v_depan² + 2·a·ruang), ruang dalam porsi pit lane. */
+  private pitBrakeKmh(roomT: number, aheadKmh: number): number {
+    return Math.sqrt((aheadKmh / 3.6) ** 2 + 2 * PIT_BRAKE_MS2 * Math.max(0, roomT) * this.pitMetersPerT()) * 3.6;
+  }
+
+  /** Batas posisi & kecepatan dari mobil selajur terdekat di depan (hanya yang di depan, jadi tidak saling tunggu). */
+  private pitFollow(d: DriverState): { t: number; kmh: number } {
+    const gapT = this.pitGapT();
+    let t = 1 + gapT;
+    let kmh = Infinity;
+    for (const o of this.drivers) {
+      if (o === d || o.pitState === 'track' || o.pitT < d.pitT || (o.pitT === d.pitT && o.id > d.id)) continue;
+      const lat = this.pitLateral(o, o.pitT);
+      const stopT = o.pitT - gapT;
+      if (
+        Math.abs(this.pitLateral(d, stopT) - lat) >= PIT_SAME_LANE_BLEND &&
+        Math.abs(this.pitLateral(d, o.pitT) - lat) >= PIT_SAME_LANE_BLEND
+      ) continue;
+      t = Math.min(t, stopT);
+      kmh = Math.min(kmh, this.pitBrakeKmh(stopT - d.pitT, stopT > d.pitT ? RaceSimulation.pitKmh(o) : 0));
+    }
+    return { t, kmh };
+  }
+
+  /** Ada mobil di trek yang akan berada di lajur pintu keluar saat mobil ini sampai di sana. */
+  private pitExitBlocked(d: DriverState): boolean {
+    const len = this.effectiveTrackLength();
+    const pitMs = PIT_LIMIT_KMH / 3.6;
+    const arriveSec = ((1 - d.pitT) * this.pitMetersPerT()) / pitMs + (PIT_LIMIT_KMH - d.speedKmh) / 120;
+    return this.drivers.some((o) => {
+      if (o === d || o.pitState !== 'track' || o.fallDrop > 0) return false;
+      if (Math.abs(o.laneOffset - this.pitExitLaneOffset) >= PIT_EXIT_LANE_M) return false;
+      const v = o.speedKmh / 3.6;
+      const behindM = (((this.pitExitT - o.trackT + 1.5) % 1) - 0.5) * len - v * arriveSec;
+      return behindM > -PIT_EXIT_CLEAR_M && behindM < PIT_EXIT_CLEAR_M + Math.max(0, v - pitMs) * PIT_EXIT_LOOK_SEC;
+    });
+  }
+
   private pitProgressPerSec(speedKmh: number): number {
     return this.pitLaneLengthMeters > 0 ? speedKmh / 3.6 / this.pitLaneLengthMeters : (0.22 * speedKmh) / PIT_LIMIT_KMH;
   }
 
   public getStandings(): DriverState[] {
-    return [...this.drivers].sort((a, b) => b.totalProgress - a.totalProgress);
+    return [...this.drivers].sort(compareRacePosition);
   }
 
   public getLeaderLap(): number {
@@ -1179,11 +1554,13 @@ export class RaceSimulation {
       // Lap balapan ikut simpanan; tanpa ini mobil dengan lap > totalLaps berhenti selamanya
       this.setTotalLaps(snap.totalLaps);
 
+      this.car.id = -1;
       this.drivers = snap.drivers.map((d, idx) => ({
         ...d,
         id: idx + 1,
         // Mobil yang sudah finis tetap finis (lap = totalLaps + 1), termasuk saat total lap simpanan dibatasi
         lap: d.lap > snap.totalLaps ? this.totalLaps + 1 : clamp(d.lap, 1, this.totalLaps, 1),
+        finishedAt: Number.isFinite(d.finishedAt) ? d.finishedAt : undefined,
         tyreCompound: validTyres.includes(d.tyreCompound) ? d.tyreCompound : 'M',
         tyreLife: clamp(d.tyreLife, 5, 100, 100),
         tyreTemp: clamp(d.tyreTemp, 40, 130, 84),

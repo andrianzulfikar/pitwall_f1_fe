@@ -222,7 +222,8 @@ export class AudioManager {
     this.engineMasterGain = master;
   }
 
-  public updateEngine(speedKmh: number, isRacing: boolean, forcedGear?: number): number {
+  /** `forcedRpm` = putaran mesin dari fisika (mobil manual); tanpa itu rpm ditaksir dari kecepatan. */
+  public updateEngine(speedKmh: number, isRacing: boolean, forcedGear?: number, forcedRpm?: number): number {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running' || !isRacing || speedKmh <= 2) {
       if (this.ctx) {
         const now = this.ctx.currentTime;
@@ -275,7 +276,9 @@ export class AudioManager {
 
     const minV = GEAR_SPEED_BOUNDS[gear - 1];
     const maxV = GEAR_SPEED_BOUNDS[gear];
-    const rpmRatio = Math.min(1, Math.max(0.05, (speedKmh - minV) / Math.max(1, maxV - minV)));
+    // Rentang fisika 4.500..15.000 rpm dipetakan ke rentang suara yang sama
+    const ratio = forcedRpm !== undefined ? (forcedRpm - 9000) / 6000 : (speedKmh - minV) / Math.max(1, maxV - minV);
+    const rpmRatio = Math.min(1, Math.max(0.05, ratio));
     const targetRpm = 6200 + rpmRatio * 6400 + (now < this.blipUntil ? 1100 : 0);
     this.smoothedRpm += (targetRpm - this.smoothedRpm) * 0.28;
 

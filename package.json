@@ -1,13 +1,13 @@
 {
   "name": "pitwall_f1_fe",
-  "version": "0.0.12",
+  "version": "0.0.13",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "esbuild test/simulation.test.ts --bundle --platform=node --format=esm --outfile=dist-test/simulation.test.mjs && node --test dist-test/simulation.test.mjs"
+    "test": "esbuild \"test/*.test.ts\" --bundle --platform=node --format=esm --define:import.meta.env={} --external:colyseus.js --outdir=dist-test --out-extension:.js=.mjs && node --test \"dist-test/*.test.mjs\""
   },
   "dependencies": {
     "colyseus.js": "^0.16.0",
