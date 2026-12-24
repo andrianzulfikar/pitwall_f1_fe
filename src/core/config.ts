@@ -1,8 +1,9 @@
-export const kAppVersionLabel = 'v0.0.8';
+export const kAppVersionLabel = 'v0.0.11';
 export const kAppEnv = import.meta.env?.MODE === 'production' ? 'prod' : 'local';
 
 export type QualityPreset = 'ultra-light' | 'balanced' | 'high';
-export type CameraPreset = 'line' | 'wide' | 'follow' | 'pit' | 'paddock' | 'circuit';
+export type CameraPreset = 'line' | 'wide' | 'follow' | 'onboard' | 'chase' | 'pit' | 'paddock' | 'circuit';
+export type TimeOfDay = 'day' | 'afternoon' | 'night';
 
 export interface QualityConfig {
   maxPixelRatio: number;

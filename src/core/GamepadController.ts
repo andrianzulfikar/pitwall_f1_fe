@@ -11,6 +11,8 @@ export interface GamepadCallbacks {
   onTogglePause: () => void;
   onCameraPan: (dx: number, dz: number) => void;
   onCameraZoom: (delta: number) => void;
+  onManualDrive?: (steer: number, throttle: number, brake: number) => void;
+  onGearShift?: (delta: 1 | -1) => boolean;
 }
 
 const DEADZONE = 0.18;
@@ -66,12 +68,16 @@ export class GamepadController {
     const gp = navigator.getGamepads?.()[this.activeIndex];
     if (!gp) return;
 
-    // Tombol aksi (edge-triggered agar tidak spam)
-    if (this.isJustPressed(gp, 4)) this.cb.onSwitchDriver(-1); // L1
-    if (this.isJustPressed(gp, 5)) this.cb.onSwitchDriver(1); // R1
+    // Tombol aksi (edge-triggered agar tidak spam). Di mode Gear Manual, L1/R1 pindah gigi.
+    if (this.isJustPressed(gp, 4)) {
+      if (!this.cb.onGearShift?.(-1)) this.cb.onSwitchDriver(-1);
+    }
+    if (this.isJustPressed(gp, 5)) {
+      if (!this.cb.onGearShift?.(1)) this.cb.onSwitchDriver(1);
+    }
 
-    if (this.isJustPressed(gp, 12) || this.isJustPressed(gp, 7)) this.cb.onStepPace(1); // D-Pad Up / R2
-    if (this.isJustPressed(gp, 13) || this.isJustPressed(gp, 6)) this.cb.onStepPace(-1); // D-Pad Down / L2
+    if (this.isJustPressed(gp, 12)) this.cb.onStepPace(1); // D-Pad Up
+    if (this.isJustPressed(gp, 13)) this.cb.onStepPace(-1); // D-Pad Down
 
     if (this.isJustPressed(gp, 14)) this.cb.onStepErs(-1); // D-Pad Left
     if (this.isJustPressed(gp, 15)) this.cb.onStepErs(1); // D-Pad Right
@@ -81,13 +87,17 @@ export class GamepadController {
     if (this.isJustPressed(gp, 2)) this.cb.onCycleCamera(); // Square
     if (this.isJustPressed(gp, 9)) this.cb.onTogglePause(); // Options
 
-    // Left Stick (Axes 0, 1) -> Pan kamera halus
+    // Left Stick X -> Setir mobil, R2 (btn 7) -> Throttle, L2 (btn 6) -> Brake
     const lx = gp.axes[0] ?? 0;
-    const ly = gp.axes[1] ?? 0;
-    if (Math.abs(lx) > DEADZONE || Math.abs(ly) > DEADZONE) {
-      const panX = Math.abs(lx) > DEADZONE ? lx * 42 * dt : 0;
-      const panZ = Math.abs(ly) > DEADZONE ? ly * 42 * dt : 0;
-      this.cb.onCameraPan(panX, panZ);
+    const steer = Math.abs(lx) > 0.15 ? lx : 0;
+    const throttle = gp.buttons[7]?.value ?? 0;
+    const brake = gp.buttons[6]?.value ?? 0;
+    this.cb.onManualDrive?.(steer, throttle > 0.08 ? throttle : 0, brake > 0.08 ? brake : 0);
+
+    // Right Stick (Axes 2, 3) -> Pan / Zoom kamera halus
+    const rx = gp.axes[2] ?? 0;
+    if (Math.abs(rx) > DEADZONE) {
+      this.cb.onCameraPan(rx * 42 * dt, 0);
     }
 
     // Right Stick Y (Axis 3) -> Zoom kamera halus

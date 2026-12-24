@@ -22,9 +22,9 @@ export function buildPitAndPaddockDetails(
   const towerBaseGeo = new THREE.BoxGeometry(6.5, 13, 6.5);
   const towerDeckGeo = new THREE.BoxGeometry(8.2, 3.2, 8.2);
   const towerBase = new THREE.Mesh(towerBaseGeo, darkMat);
-  towerBase.position.set(22, 6.5, 29);
+  towerBase.position.set(56, 6.5, 44);
   const towerDeck = new THREE.Mesh(towerDeckGeo, glassMat);
-  towerDeck.position.set(22, 13.5, 29);
+  towerDeck.position.set(56, 13.5, 44);
   group.add(towerBase, towerDeck);
   disposables.push(towerBaseGeo, towerDeckGeo);
 
@@ -32,9 +32,9 @@ export function buildPitAndPaddockDetails(
   const vipBodyGeo = new THREE.BoxGeometry(58, 7.5, 11);
   const vipRoofGeo = new THREE.BoxGeometry(62, 0.8, 13);
   const vipBody = new THREE.Mesh(vipBodyGeo, darkMat);
-  vipBody.position.set(-4, 3.75, 51);
+  vipBody.position.set(-4, 3.75, 54);
   const vipRoof = new THREE.Mesh(vipRoofGeo, whiteMat);
-  vipRoof.position.set(-4, 7.9, 51);
+  vipRoof.position.set(-4, 7.9, 54);
   group.add(vipBody, vipRoof);
   disposables.push(vipBodyGeo, vipRoofGeo);
 
@@ -89,7 +89,7 @@ export function buildPitAndPaddockDetails(
   // 5. Podium Structure (P1, P2, P3 di dekat pit exit)
   const podBaseGeo = new THREE.BoxGeometry(8, 2.2, 4);
   const podBase = new THREE.Mesh(podBaseGeo, goldMat);
-  podBase.position.set(34, 1.1, 28);
+  podBase.position.set(80, 1.1, 46);
   group.add(podBase);
   disposables.push(podBaseGeo);
 }
@@ -116,7 +116,7 @@ export function buildTracksideStructures(
   const crowdGeo = new THREE.BoxGeometry(1.1, 1.3, 1.1);
   const crowdMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
 
-  const standTs = [0.16, 0.36, 0.58, 0.8];
+  const standTs = [0.08, 0.16, 0.26, 0.36, 0.46, 0.56, 0.66, 0.76, 0.85, 0.93];
   const stands = new THREE.InstancedMesh(standGeo, standMat, standTs.length);
   const roofs = new THREE.InstancedMesh(roofGeo, roofMat, standTs.length);
   const crowdPerStand = 24;
@@ -162,11 +162,11 @@ export function buildTracksideStructures(
   group.add(stands, roofs, crowd);
   disposables.push(standGeo, standMat, roofGeo, roofMat, crowdGeo, crowdMat);
 
-  // 2. 3 Sponsor Gantries melintang di atas lintasan
+  // 2. 6 Sponsor Gantries melintang di atas lintasan
   const gantrySpan = data.trackWidth + 5;
   const gBeamGeo = new THREE.BoxGeometry(gantrySpan, 1.8, 1.4);
   const gMat = new THREE.MeshLambertMaterial({ color: 0x0f172a, flatShading: true });
-  const gantryTs = [0.25, 0.5, 0.75];
+  const gantryTs = [0.12, 0.25, 0.4, 0.55, 0.72, 0.88];
   const gantries = new THREE.InstancedMesh(gBeamGeo, gMat, gantryTs.length);
   gantryTs.forEach((t, idx) => {
     const pt = trackCurve.getPointAt(t);
@@ -180,10 +180,10 @@ export function buildTracksideStructures(
   group.add(gantries);
   disposables.push(gBeamGeo, gMat);
 
-  // 3. 8 Marshal Posts + Panel LED & 40 Trackside Light Poles (InstancedMesh)
+  // 3. 16 Marshal Posts + 80 Trackside Light Poles (InstancedMesh)
   const hutGeo = new THREE.BoxGeometry(2.6, 2.4, 2.6);
   const hutMat = new THREE.MeshLambertMaterial({ color: 0xf97316, flatShading: true });
-  const marshalCount = 8;
+  const marshalCount = 16;
   const huts = new THREE.InstancedMesh(hutGeo, hutMat, marshalCount);
   for (let i = 0; i < marshalCount; i++) {
     const t = (i + 0.5) / marshalCount;
@@ -202,7 +202,7 @@ export function buildTracksideStructures(
 
   const poleGeo = new THREE.CylinderGeometry(0.18, 0.25, 9.5, 6);
   const poleMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, flatShading: true });
-  const poleCount = 40;
+  const poleCount = 80;
   const poles = new THREE.InstancedMesh(poleGeo, poleMat, poleCount);
   for (let i = 0; i < poleCount; i++) {
     const t = i / poleCount;
@@ -218,6 +218,52 @@ export function buildTracksideStructures(
   poles.instanceMatrix.needsUpdate = true;
   group.add(poles);
   disposables.push(poleGeo, poleMat);
+
+  // 3b. 32 Bangunan Trackside (Chalets, Media Villas, Fan Zone) + 6 Giant TV Screens
+  const villaGeo = new THREE.BoxGeometry(16, 1, 14);
+  const villaMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
+  const villaCount = 32;
+  const villas = new THREE.InstancedMesh(villaGeo, villaMat, villaCount);
+  const villaPalette = [0xf8fafc, 0xcbd5e1, 0x94a3b8, 0xe2e8f0, 0xfde68a];
+  for (let i = 0; i < villaCount; i++) {
+    const t = (i + 0.25) / villaCount;
+    const pt = trackCurve.getPointAt(t);
+    const tangent = trackCurve.getTangentAt(t).normalize();
+    const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    const side = i % 2 === 0 ? 1 : -1;
+    const dist = data.trackWidth * 0.5 + 32 + (i % 3) * 10;
+    const h = 7 + (i % 4) * 4.5;
+    const pos = pt.clone().addScaledVector(right, side * dist);
+    dummy.position.set(pos.x, Math.max(0, pt.y) + h * 0.5, pos.z);
+    dummy.scale.set(1, h, 1);
+    dummy.lookAt(pt.x, Math.max(0, pt.y) + h * 0.5, pt.z);
+    dummy.updateMatrix();
+    villas.setMatrixAt(i, dummy.matrix);
+    cColor.setHex(villaPalette[i % villaPalette.length]);
+    villas.setColorAt(i, cColor);
+  }
+  villas.instanceMatrix.needsUpdate = true;
+  if (villas.instanceColor) villas.instanceColor.needsUpdate = true;
+
+  const tvGeo = new THREE.BoxGeometry(10, 5.5, 0.8);
+  const tvMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9 });
+  const tvCount = 6;
+  const tvs = new THREE.InstancedMesh(tvGeo, tvMat, tvCount);
+  for (let i = 0; i < tvCount; i++) {
+    const t = (i + 0.1) / tvCount;
+    const pt = trackCurve.getPointAt(t);
+    const tangent = trackCurve.getTangentAt(t).normalize();
+    const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    const pos = pt.clone().addScaledVector(right, -(data.trackWidth * 0.5 + 14));
+    dummy.position.set(pos.x, Math.max(0, pt.y) + 6.5, pos.z);
+    dummy.scale.set(1, 1, 1);
+    dummy.lookAt(pt.x, Math.max(0, pt.y) + 6.5, pt.z);
+    dummy.updateMatrix();
+    tvs.setMatrixAt(i, dummy.matrix);
+  }
+  tvs.instanceMatrix.needsUpdate = true;
+  group.add(villas, tvs);
+  disposables.push(villaGeo, villaMat, tvGeo, tvMat);
 
   // 4. Khusus Monaco: Monte Carlo City Buildings (InstancedMesh)
   if (data.harborWater) {
@@ -243,4 +289,88 @@ export function buildTracksideStructures(
     group.add(city);
     disposables.push(cityGeo, cityMat);
   }
+}
+
+/**
+ * Membangun tiang penyangga beton & pagar pengaman otomatis untuk segmen trek
+ * yang melintas di atas jalur lain (jembatan / overpass, mis. Suzuka Figure-8).
+ */
+export function buildTrackBridges(
+  group: THREE.Group,
+  trackCurve: THREE.CatmullRomCurve3,
+  data: CircuitConfig,
+  disposables: Array<{ dispose: () => void }>
+): void {
+  const up = new THREE.Vector3(0, 1, 0);
+  const bridgePts: Array<{ pt: THREE.Vector3; tangent: THREE.Vector3 }> = [];
+  const samples = 120;
+  for (let i = 0; i < samples; i++) {
+    const t = i / samples;
+    const pt = trackCurve.getPointAt(t);
+    if (pt.y >= 4.2) {
+      bridgePts.push({ pt, tangent: trackCurve.getTangentAt(t).normalize() });
+    }
+  }
+  if (bridgePts.length === 0) return;
+
+  // Sampel seluruh lintasan untuk mencegah fondasi jembatan muncul di tengah track lain
+  const denseTrack = trackCurve.getPoints(360);
+  const clearDistSq = Math.pow(data.trackWidth * 0.65 + 2.8, 2);
+  const isPierClearOfTrack = (px: number, pz: number, bridgeY: number): boolean => {
+    for (let k = 0; k < denseTrack.length; k++) {
+      const tp = denseTrack[k];
+      if (tp.y >= bridgeY - 1.2) continue;
+      const dx = px - tp.x;
+      const dz = pz - tp.z;
+      if (dx * dx + dz * dz < clearDistSq) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const pierGeo = new THREE.BoxGeometry(2.2, 1, 2.2);
+  const pierMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, flatShading: true });
+  const railGeo = new THREE.BoxGeometry(0.4, 1.1, 6.0);
+  const railMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, flatShading: true });
+
+  const pierMatrices: THREE.Matrix4[] = [];
+  const rails = new THREE.InstancedMesh(railGeo, railMat, bridgePts.length * 2);
+  const dummy = new THREE.Object3D();
+
+  bridgePts.forEach(({ pt, tangent }, idx) => {
+    const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    const sideOffset = data.trackWidth * 0.5 + 1.4;
+
+    for (let side = 0; side < 2; side++) {
+      const sign = side === 0 ? -1 : 1;
+      const sx = pt.x + right.x * sideOffset * sign;
+      const sz = pt.z + right.z * sideOffset * sign;
+      const instIdx = idx * 2 + side;
+
+      if (isPierClearOfTrack(sx, sz, pt.y)) {
+        dummy.position.set(sx, pt.y * 0.5, sz);
+        dummy.scale.set(1, Math.max(1, pt.y), 1);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        pierMatrices.push(dummy.matrix.clone());
+      }
+
+      dummy.position.set(sx, pt.y + 0.55, sz);
+      dummy.scale.set(1, 1, 1);
+      dummy.lookAt(sx + tangent.x, pt.y + 0.55, sz + tangent.z);
+      dummy.updateMatrix();
+      rails.setMatrixAt(instIdx, dummy.matrix);
+    }
+  });
+
+  if (pierMatrices.length > 0) {
+    const piers = new THREE.InstancedMesh(pierGeo, pierMat, pierMatrices.length);
+    pierMatrices.forEach((m, i) => piers.setMatrixAt(i, m));
+    piers.instanceMatrix.needsUpdate = true;
+    group.add(piers);
+  }
+  rails.instanceMatrix.needsUpdate = true;
+  group.add(rails);
+  disposables.push(pierGeo, pierMat, railGeo, railMat);
 }

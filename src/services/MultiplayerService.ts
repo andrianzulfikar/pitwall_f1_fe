@@ -11,6 +11,42 @@ export interface OnlineStatus {
   spectators: number;
 }
 
+export interface LobbyUser {
+  sessionId: string;
+  name: string;
+  status: 'idle' | 'in_room';
+  roomCode: string;
+  roomId: string;
+  circuitId: string;
+}
+
+export interface LobbyRoomInfo {
+  roomCode: string;
+  roomId: string;
+  hostSessionId: string;
+  hostName: string;
+  circuitId: string;
+  players: number;
+  maxPlayers: number;
+  started?: boolean;
+  /** Waktu server (ms) saat host menekan Mulai Balapan. */
+  startedAt?: number;
+}
+
+export interface LobbyInvite {
+  fromSessionId: string;
+  fromName: string;
+  roomCode: string;
+  roomId: string;
+  circuitId: string;
+}
+
+export interface ConnectRoomOptions {
+  roomId?: string;
+  circuitId?: string;
+  createNew?: boolean;
+}
+
 interface RemoteCarData {
   id: number;
   teamIndex: number;
@@ -36,29 +72,428 @@ interface RemoteCarData {
  */
 export class MultiplayerService {
   private readonly wsUrl: string;
+  private readonly apiUrl: string;
   private client: Client;
   private room: Room | null = null;
+  private lobbyRoom: Room | null = null;
+  private httpLobbyActive = false;
+  private httpSessionId: string;
+  private httpPlayerName = 'Driver';
+  private httpCircuitId = 'monza';
+  private httpPollTimer: number | null = null;
+  private httpSyncTimer: number | null = null;
+  private httpPeerSlots = new Map<string, number>();
+  /** Selisih jam server − jam lokal (ms), dari sampel dengan RTT terkecil. */
+  private serverOffsetMs = 0;
+  private bestRttMs = Infinity;
+  private lastRooms: LobbyRoomInfo[] = [];
+
+  /** Perkiraan waktu server sekarang (ms). */
+  /** Jam server baru bisa dipakai setelah ada minimal satu sampel serverNow. */
+  private clockSynced(): boolean {
+    return Number.isFinite(this.bestRttMs);
+  }
+
+  public serverNow(): number {
+    return Date.now() + this.serverOffsetMs;
+  }
+
+  private noteServerTime(serverNow: unknown, sentAt: number): void {
+    const now = Date.now();
+    const rtt = now - sentAt;
+    if (typeof serverNow !== 'number' || !Number.isFinite(serverNow)) return;
+    // Sampel lama makin kurang dipercaya agar jam yang bergeser tetap terkoreksi
+    this.bestRttMs += 5;
+    if (rtt <= this.bestRttMs) {
+      this.bestRttMs = rtt;
+      this.serverOffsetMs = serverNow + rtt / 2 - now;
+    }
+  }
+
+  public getRoomStartedAt(roomCode: string): number {
+    return this.lastRooms.find((r) => r.roomCode === roomCode)?.startedAt ?? 0;
+  }
+  private seenInviteIds = new Set<string>();
+  private httpCallbacks: {
+    onState: (users: LobbyUser[], rooms: LobbyRoomInfo[]) => void;
+    onInvite: (invite: LobbyInvite) => void;
+    onError?: (message: string) => void;
+    onDisconnect?: () => void;
+  } | null = null;
   public role: OnlineRole = 'offline';
   public teamIndex = -1;
+  public currentRoomId = '';
+  public currentRoomCode = '';
 
   constructor() {
     this.wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:2567';
+    this.apiUrl = import.meta.env.VITE_API_URL || 'https://ca9qxzuyli.execute-api.ap-southeast-3.amazonaws.com';
     this.client = new Client(this.wsUrl);
+    const saved = sessionStorage.getItem('pitwall_http_sid');
+    if (saved) {
+      this.httpSessionId = saved;
+    } else {
+      this.httpSessionId = `sid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      sessionStorage.setItem('pitwall_http_sid', this.httpSessionId);
+    }
   }
 
   public isConnected(): boolean {
     return this.room !== null;
   }
 
+  public isLobbyConnected(): boolean {
+    return this.lobbyRoom !== null || this.httpLobbyActive;
+  }
+
+  public isHttpLobbyMode(): boolean {
+    return this.httpLobbyActive;
+  }
+
+  public getLobbySessionId(): string {
+    return this.httpLobbyActive ? this.httpSessionId : (this.lobbyRoom?.sessionId ?? '');
+  }
+
+  private async postLobby(path: string, body: Record<string, unknown>): Promise<void> {
+    await fetch(`${this.apiUrl}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  private async pollHttpLobby(): Promise<void> {
+    if (!this.httpLobbyActive || !this.httpCallbacks) return;
+    try {
+      await this.postLobby('/lobby/heartbeat', {
+        sessionId: this.httpSessionId,
+        name: this.httpPlayerName,
+        status: this.currentRoomCode ? 'in_room' : 'idle',
+        roomCode: this.currentRoomCode,
+        roomId: this.currentRoomId,
+        circuitId: this.httpCircuitId,
+      });
+      const sentAt = Date.now();
+      const res = await fetch(`${this.apiUrl}/lobby/state?sessionId=${encodeURIComponent(this.httpSessionId)}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        users?: LobbyUser[];
+        rooms?: LobbyRoomInfo[];
+        invites?: Array<LobbyInvite & { id?: string }>;
+        serverNow?: number;
+      };
+      this.noteServerTime(data.serverNow, sentAt);
+      this.lastRooms = data.rooms ?? [];
+      this.httpCallbacks.onState(data.users ?? [], data.rooms ?? []);
+      for (const inv of data.invites ?? []) {
+        const key = inv.id || `${inv.fromSessionId}_${inv.roomCode}`;
+        if (!this.seenInviteIds.has(key)) {
+          this.seenInviteIds.add(key);
+          this.httpCallbacks.onInvite(inv);
+        }
+      }
+    } catch (err) {
+      logger.warn('HTTP lobby poll failed', { err: String(err) });
+    }
+  }
+
+  private async connectHttpLobby(
+    playerName: string,
+    callbacks: {
+      onState: (users: LobbyUser[], rooms: LobbyRoomInfo[]) => void;
+      onInvite: (invite: LobbyInvite) => void;
+      onError?: (message: string) => void;
+      onDisconnect?: () => void;
+    }
+  ): Promise<void> {
+    this.httpPlayerName = playerName;
+    this.httpCallbacks = callbacks;
+    this.httpLobbyActive = true;
+    await this.pollHttpLobby();
+    if (this.httpPollTimer !== null) window.clearInterval(this.httpPollTimer);
+    this.httpPollTimer = window.setInterval(() => void this.pollHttpLobby(), 2500);
+  }
+
+  public async connectLobby(
+    playerName: string,
+    callbacks: {
+      onState: (users: LobbyUser[], rooms: LobbyRoomInfo[]) => void;
+      onInvite: (invite: LobbyInvite) => void;
+      onError?: (message: string) => void;
+      onDisconnect?: () => void;
+    }
+  ): Promise<void> {
+    if (this.isLobbyConnected()) return;
+
+    // On HTTPS (CloudFront stg/prod), use serverless AWS Lambda + DynamoDB Lobby ($0 Free Tier)
+    if (window.location.protocol === 'https:' && !import.meta.env.VITE_WS_URL) {
+      await this.connectHttpLobby(playerName, callbacks);
+      return;
+    }
+
+    try {
+      const lobby = await this.client.joinOrCreate('pitwall_lobby', { name: playerName });
+      this.lobbyRoom = lobby;
+
+      lobby.onMessage('lobby_state', (data: { users?: LobbyUser[]; rooms?: LobbyRoomInfo[] }) => {
+        callbacks.onState(data.users ?? [], data.rooms ?? []);
+      });
+      lobby.onMessage('invite_received', (invite: LobbyInvite) => {
+        callbacks.onInvite(invite);
+      });
+      lobby.onMessage('lobby_error', (err: { message?: string }) => {
+        callbacks.onError?.(err?.message ?? 'Terjadi kesalahan di lobi.');
+      });
+      lobby.onLeave(() => {
+        this.lobbyRoom = null;
+        callbacks.onDisconnect?.();
+      });
+    } catch {
+      await this.connectHttpLobby(playerName, callbacks);
+    }
+  }
+
+  public updateLobbyName(name: string): void {
+    this.httpPlayerName = name;
+    if (this.httpLobbyActive) {
+      void this.pollHttpLobby();
+      return;
+    }
+    this.lobbyRoom?.send('set_profile', { name });
+  }
+
+  public registerHostedRoom(roomCode: string, roomId: string, circuitId: string, players = 1, started = false): void {
+    this.currentRoomCode = roomCode;
+    this.currentRoomId = roomId;
+    this.httpCircuitId = circuitId;
+    if (this.httpLobbyActive) {
+      void this.postLobby('/lobby/room', {
+        sessionId: this.httpSessionId,
+        hostName: this.httpPlayerName,
+        roomCode,
+        roomId,
+        circuitId,
+        players,
+        started,
+      }).then(() => this.pollHttpLobby());
+      return;
+    }
+    this.lobbyRoom?.send('register_room', { roomCode, roomId, circuitId, players });
+  }
+
+  /** Tamu menandai dirinya di room host lewat heartbeat (tanpa menimpa data room milik host). */
+  public markJoinedRoom(roomCode: string, roomId: string, circuitId: string): void {
+    this.currentRoomCode = roomCode;
+    this.currentRoomId = roomId;
+    this.httpCircuitId = circuitId;
+    if (this.httpLobbyActive) void this.pollHttpLobby();
+  }
+
+  public sendInvite(targetSessionId: string, roomCode: string, roomId: string, circuitId: string): void {
+    if (this.httpLobbyActive) {
+      void this.postLobby('/lobby/invite', {
+        fromSessionId: this.httpSessionId,
+        fromName: this.httpPlayerName,
+        targetSessionId,
+        roomCode,
+        roomId,
+        circuitId,
+      });
+      return;
+    }
+    this.lobbyRoom?.send('send_invite', { targetSessionId, roomCode, roomId, circuitId });
+  }
+
+  public disconnectLobby(): void {
+    this.stopHttpRaceSync();
+    if (this.httpPollTimer !== null) {
+      window.clearInterval(this.httpPollTimer);
+      this.httpPollTimer = null;
+    }
+    if (this.httpLobbyActive) {
+      void this.postLobby('/lobby/leave', {
+        sessionId: this.httpSessionId,
+        roomCode: this.currentRoomCode,
+      });
+      this.httpLobbyActive = false;
+      this.httpCallbacks = null;
+    }
+    if (this.lobbyRoom) {
+      this.lobbyRoom.leave();
+      this.lobbyRoom = null;
+    }
+  }
+
+  public startHttpRaceSync(
+    roomCode: string,
+    sim: RaceSimulation,
+    getMyDriverId: () => number,
+    onPeersCount?: (count: number) => void,
+    getMyCarColor?: () => string,
+    onPeerColor?: (driverId: number, hexColor: string) => void,
+    onGridSlot?: (slotIndex: number) => void
+  ): void {
+    this.stopHttpRaceSync();
+    if (!this.httpLobbyActive || !roomCode) return;
+    this.currentRoomCode = roomCode;
+
+    // Satu request sekaligus: Lambda lambat (>250 ms) dulu menumpuk & balasan lama menimpa yang baru
+    let inFlight = false;
+    const tick = async () => {
+      if (inFlight || !this.httpLobbyActive || this.currentRoomCode !== roomCode) return;
+      const myDriver = sim.drivers.find((d) => d.id === getMyDriverId()) || sim.drivers[0];
+      if (!myDriver) return;
+      inFlight = true;
+      try {
+        const sentAt = Date.now();
+        // Server mencap waktu saat paket tiba; majukan posisi sebesar waktu kirim satu arah agar cap itu tepat
+        const lead = myDriver.pitState === 'track' ? sim.progressPerSec(myDriver.speedKmh) * (Number.isFinite(this.bestRttMs) ? this.bestRttMs / 2000 : 0) : 0;
+        const res = await fetch(`${this.apiUrl}/lobby/sync`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          // Request macet tidak boleh menahan sinkron selamanya (guard inFlight)
+          signal: AbortSignal.timeout(4000),
+          body: JSON.stringify({
+            roomCode,
+            sessionId: this.httpSessionId,
+            name: this.httpPlayerName,
+            trackT: (myDriver.trackT + lead) % 1,
+            laneOffset: myDriver.laneOffset,
+            speedKmh: myDriver.speedKmh,
+            lap: myDriver.lap,
+            totalProgress: myDriver.totalProgress + lead,
+            tyreCompound: myDriver.tyreCompound,
+            carColor: getMyCarColor?.() || '#10b981',
+            pitState: myDriver.pitState,
+            pitT: myDriver.pitT,
+          }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          peers?: Array<{
+            sessionId: string;
+            name: string;
+            trackT: number;
+            laneOffset: number;
+            speedKmh: number;
+            lap: number;
+            totalProgress: number;
+            tyreCompound: string;
+            carColor?: string;
+            pitState?: string;
+            pitT?: number;
+            updatedAt?: number;
+          }>;
+          serverNow?: number;
+        };
+        this.noteServerTime(data.serverNow, sentAt);
+        const peers = data.peers ?? [];
+
+        // Slot grid berurutan menurut sessionId: tiap pemain di room pasti dapat slot berbeda
+        if (sim.racePhase === 'countdown') {
+          const ids = Array.from(new Set([this.httpSessionId, ...peers.map((p) => p.sessionId)])).sort();
+          onGridSlot?.(ids.indexOf(this.httpSessionId));
+          // Hitung mundur disamakan ke waktu server saat host menekan Mulai Balapan
+          const startedAt = this.getRoomStartedAt(roomCode);
+          if (startedAt > 0 && this.clockSynced()) sim.alignCountdown((this.serverNow() - startedAt) / 1000);
+        }
+        const remotePeers = peers.filter((p) => p.sessionId !== this.httpSessionId);
+        const activeIds = new Set(remotePeers.map((p) => p.sessionId));
+
+        for (const [sid, driverId] of this.httpPeerSlots) {
+          if (!activeIds.has(sid)) {
+            const drv = sim.drivers.find((d) => d.id === driverId);
+            if (drv) drv.isRemotePeer = false;
+            this.httpPeerSlots.delete(sid);
+          }
+        }
+
+        const usedDriverIds = new Set<number>([myDriver.id, ...this.httpPeerSlots.values()]);
+        for (const peer of remotePeers) {
+          let slotDriverId = this.httpPeerSlots.get(peer.sessionId);
+          if (!slotDriverId) {
+            const candidate = sim.drivers.find((d) => !usedDriverIds.has(d.id) && !d.isPlayer);
+            if (!candidate) continue;
+            slotDriverId = candidate.id;
+            this.httpPeerSlots.set(peer.sessionId, slotDriverId);
+            usedDriverIds.add(slotDriverId);
+          }
+          const drv = sim.drivers.find((d) => d.id === slotDriverId);
+          if (!drv) continue;
+          if (!drv.isRemotePeer) {
+            drv.trackT = peer.trackT;
+            drv.laneOffset = peer.laneOffset;
+          }
+          drv.isRemotePeer = true;
+          // Dead reckoning: data peer sudah berumur (interval kirim + jaringan); proyeksikan ke posisi sekarang
+          const ageSec = peer.updatedAt && this.clockSynced() ? Math.max(0, Math.min(1.5, (this.serverNow() - peer.updatedAt) / 1000)) : 0;
+          const ahead = peer.pitState && peer.pitState !== 'track' ? 0 : sim.progressPerSec(peer.speedKmh) * ageSec;
+          drv.targetTrackT = (peer.trackT + ahead) % 1;
+          drv.targetLaneOffset = peer.laneOffset;
+          drv.speedKmh = peer.speedKmh;
+          drv.lap = peer.lap;
+          drv.totalProgress = peer.totalProgress + ahead;
+          const pitState = (['track', 'pit_in', 'pit_box', 'pit_out'].includes(peer.pitState ?? '') ? peer.pitState : 'track') as PitState;
+          if (pitState !== drv.pitState) {
+            drv.pitT = peer.pitT ?? 0;
+            // Baru keluar pit: langsung di posisi trek peer (bukan meluncur dari posisi masuk pit)
+            if (pitState === 'track') {
+              drv.trackT = drv.targetTrackT;
+              drv.laneOffset = peer.laneOffset;
+            }
+          }
+          drv.pitState = pitState;
+          drv.targetPitT = peer.pitT ?? 0;
+          drv.tyreCompound = (['S', 'M', 'H', 'I', 'W'].includes(peer.tyreCompound) ? peer.tyreCompound : 'M') as TyreCompound;
+          drv.fullName = peer.name;
+          drv.code = peer.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'PLR';
+          if (peer.carColor) {
+            onPeerColor?.(drv.id, peer.carColor);
+          }
+        }
+        onPeersCount?.(peers.length);
+      } catch {
+        // Ignore transient network errors during sync
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void tick();
+    this.httpSyncTimer = window.setInterval(() => void tick(), 250);
+  }
+
+  public stopHttpRaceSync(sim?: RaceSimulation): void {
+    if (this.httpSyncTimer !== null) {
+      window.clearInterval(this.httpSyncTimer);
+      this.httpSyncTimer = null;
+    }
+    if (sim) {
+      for (const driverId of this.httpPeerSlots.values()) {
+        const drv = sim.drivers.find((d) => d.id === driverId);
+        if (drv) drv.isRemotePeer = false;
+      }
+    }
+    this.httpPeerSlots.clear();
+  }
+
   public async connect(
     mode: 'player' | 'spectator',
     sim: RaceSimulation,
     onStatus: (status: OnlineStatus) => void,
-    onTyreChange: (driverId: number, compound: TyreCompound) => void
-  ): Promise<void> {
+    onTyreChange: (driverId: number, compound: TyreCompound) => void,
+    opts?: ConnectRoomOptions
+  ): Promise<string> {
     this.disconnect();
 
-    this.room = await this.client.joinOrCreate('monza_race', { mode });
+    if (opts?.roomId) {
+      this.room = await this.client.joinById(opts.roomId, { mode, circuitId: opts.circuitId });
+    } else if (opts?.createNew) {
+      this.room = await this.client.create('monza_race', { mode, circuitId: opts.circuitId });
+    } else {
+      this.room = await this.client.joinOrCreate('monza_race', { mode, circuitId: opts?.circuitId });
+    }
+    this.currentRoomId = this.room.roomId;
     sim.isRemoteControlled = true;
 
     this.room.onMessage('assigned', (msg: { role: 'player' | 'spectator'; teamIndex: number }) => {
@@ -112,10 +547,15 @@ export class MultiplayerService {
     this.room.onLeave(() => {
       this.role = 'offline';
       this.teamIndex = -1;
+      this.currentRoomId = '';
+      this.currentRoomCode = '';
       sim.isRemoteControlled = false;
       this.room = null;
+      this.lobbyRoom?.send('leave_room');
       onStatus({ role: 'offline', teamIndex: -1, activePlayers: 0, spectators: 0 });
     });
+
+    return this.room.roomId;
   }
 
   public sendCommand(driverId: number, action: 'pace' | 'ers' | 'tyre' | 'box', val?: string): void {
@@ -127,6 +567,14 @@ export class MultiplayerService {
     if (this.room) {
       this.room.leave();
       this.room = null;
+    }
+    const oldCode = this.currentRoomCode;
+    this.currentRoomId = '';
+    this.currentRoomCode = '';
+    if (this.httpLobbyActive && oldCode) {
+      void this.postLobby('/lobby/leave', { sessionId: this.httpSessionId, roomCode: oldCode });
+    } else {
+      this.lobbyRoom?.send('leave_room');
     }
     this.role = 'offline';
     this.teamIndex = -1;
