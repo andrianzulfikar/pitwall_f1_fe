@@ -35,6 +35,7 @@ function createRibbonGeometry(
   yOffset: number
 ): THREE.BufferGeometry {
   const positions: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
   const halfW = width * 0.5;
   const up = new THREE.Vector3(0, 1, 0);
@@ -49,6 +50,7 @@ function createRibbonGeometry(
     const rightPt = pt.clone().addScaledVector(right, halfW);
     const py = Math.max(0.2, pt.y);
     positions.push(leftPt.x, py + yOffset, leftPt.z, rightPt.x, py + yOffset, rightPt.z);
+    uvs.push(0, t, 1, t);
 
     if (i < segments) {
       const base = i * 2;
@@ -58,9 +60,59 @@ function createRibbonGeometry(
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
+}
+
+function createRoadSpeedTexture(repeatY: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#252b36';
+    ctx.fillRect(0, 0, 256, 256);
+    // Asphalt speckle noise for strong high-speed optical flow
+    for (let i = 0; i < 600; i++) {
+      const x = (i * 73) % 256;
+      const y = (i * 139) % 256;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.16)';
+      ctx.fillRect(x, y, 3, 6);
+    }
+    // Crisp white edge lines
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.8)';
+    ctx.fillRect(6, 0, 6, 256);
+    ctx.fillRect(244, 0, 6, 256);
+    // Dashed center stripes
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
+    ctx.fillRect(125, 24, 6, 92);
+    ctx.fillRect(125, 152, 6, 92);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, repeatY);
+  return tex;
+}
+
+function createKerbStripeTexture(kerbHex: number, repeatY: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = `#${kerbHex.toString(16).padStart(6, '0')}`;
+    ctx.fillRect(0, 0, 64, 32);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 32, 64, 32);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, repeatY);
+  return tex;
 }
 
 /**
@@ -74,6 +126,8 @@ function createLowPolyF1Car(
   const car = new THREE.Group();
 
   const bodyMat = new THREE.MeshLambertMaterial({ color: teamColor, flatShading: true });
+  car.userData.bodyMat = bodyMat;
+  car.userData.baseColor = new THREE.Color(teamColor);
   const darkMat = new THREE.MeshLambertMaterial({ color: 0x1e293b, flatShading: true });
   const tyreMat = new THREE.MeshLambertMaterial({ color: tyreColor, flatShading: true });
   const shadowMat = new THREE.MeshBasicMaterial({
@@ -158,13 +212,14 @@ function createLowPolyF1Car(
   const spokeGeo = new THREE.BoxGeometry(0.4, 0.56, 0.1);
   const frontPivots: THREE.Group[] = [];
   const wheelSpinners: THREE.Group[] = [];
-  const wheelOffsets: Array<[number, number, number, boolean]> = [
-    [-0.98, 0.38, -1.65, true],
-    [0.98, 0.38, -1.65, true],
-    [-1.02, 0.38, 1.62, false],
-    [1.02, 0.38, 1.62, false],
+  const wheelsByKey: Record<'fl' | 'fr' | 'rl' | 'rr', THREE.Group> = {} as Record<'fl' | 'fr' | 'rl' | 'rr', THREE.Group>;
+  const wheelOffsets: Array<[number, number, number, boolean, 'fl' | 'fr' | 'rl' | 'rr']> = [
+    [-0.98, 0.38, -1.65, true, 'fl'],
+    [0.98, 0.38, -1.65, true, 'fr'],
+    [-1.02, 0.38, 1.62, false, 'rl'],
+    [1.02, 0.38, 1.62, false, 'rr'],
   ];
-  for (const [wx, wy, wz, isFront] of wheelOffsets) {
+  for (const [wx, wy, wz, isFront, key] of wheelOffsets) {
     const pivot = new THREE.Group();
     pivot.position.set(wx, wy, wz);
     const spinner = new THREE.Group();
@@ -174,13 +229,24 @@ function createLowPolyF1Car(
     pivot.add(spinner);
     car.add(pivot);
     wheelSpinners.push(spinner);
+    wheelsByKey[key] = pivot;
     if (isFront) frontPivots.push(pivot);
   }
 
-  disposables.push(shadowGeo, chassisGeo, podGeo, fWingGeo, rWingGeo, wheelGeo, spokeGeo);
+  // Lampu belakang F1 merah berkedip saat mobil rusak / butuh masuk pit
+  const warnGeo = new THREE.BoxGeometry(0.24, 0.28, 0.16);
+  const warnMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
+  const rearWarnLight = new THREE.Mesh(warnGeo, warnMat);
+  rearWarnLight.position.set(0, 0.56, 2.58);
+  rearWarnLight.visible = false;
+  car.add(rearWarnLight);
+
+  disposables.push(shadowGeo, chassisGeo, podGeo, fWingGeo, rWingGeo, wheelGeo, spokeGeo, warnGeo, warnMat);
   car.userData.tyreMat = tyreMat;
   car.userData.frontPivots = frontPivots;
   car.userData.wheelSpinners = wheelSpinners;
+  car.userData.wheelsByKey = wheelsByKey;
+  car.userData.rearWarnLight = rearWarnLight;
   return car;
 }
 
@@ -263,22 +329,37 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
     disposables.push(waterGeo, waterMat);
   }
 
-  // 2. Main Track & Pit Spline (600 segmen agar halus di skala 7 km)
+  // 2. Main Track & Pit Spline (600 segmen + offset vertikal & polygonOffset anti z-fighting/kelap-kelip)
+  const repeatY = Math.max(80, Math.round(trackCurve.getLength() / 18));
+  const kerbTex = createKerbStripeTexture(data.kerbColor ?? 0xd93829, repeatY * 2);
+  kerbTex.anisotropy = 4;
   const kerbGeo = createRibbonGeometry(trackCurve, 600, data.trackWidth + 2.6, 0.01);
   const kerbMat = new THREE.MeshLambertMaterial({
-    color: data.kerbColor ?? 0xd93829,
+    map: kerbTex,
     flatShading: true,
     side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 2,
   });
   group.add(new THREE.Mesh(kerbGeo, kerbMat));
-  disposables.push(kerbGeo, kerbMat);
+  disposables.push(kerbGeo, kerbMat, kerbTex);
 
-  const asphaltGeo = createRibbonGeometry(trackCurve, 600, data.trackWidth, 0.025);
-  const asphaltMat = new THREE.MeshLambertMaterial({ color: 0x2b3240, flatShading: true, side: THREE.DoubleSide });
+  const roadTex = createRoadSpeedTexture(repeatY);
+  roadTex.anisotropy = 4;
+  const asphaltGeo = createRibbonGeometry(trackCurve, 600, data.trackWidth, 0.09);
+  const asphaltMat = new THREE.MeshLambertMaterial({
+    map: roadTex,
+    flatShading: true,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
   group.add(new THREE.Mesh(asphaltGeo, asphaltMat));
-  disposables.push(asphaltGeo, asphaltMat);
+  disposables.push(asphaltGeo, asphaltMat, roadTex);
 
-  const racingLineGeo = createRibbonGeometry(trackCurve, 600, 0.45, 0.035);
+  const racingLineGeo = createRibbonGeometry(trackCurve, 600, 0.45, 0.14);
   const racingLineMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
@@ -294,7 +375,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
     ([x, y, z]) => new THREE.Vector3(x * pitScale, y * 2.5, (z - 20) * 1.3 + 20)
   );
   const pitCurve = new THREE.CatmullRomCurve3(pitPts, false);
-  const pitGeo = createRibbonGeometry(pitCurve, 60, data.pitWidth, 0.022);
+  const pitGeo = createRibbonGeometry(pitCurve, 60, data.pitWidth, 0.085);
   const pitMesh = new THREE.Mesh(pitGeo, asphaltMat);
   group.add(pitMesh);
   disposables.push(pitGeo);
@@ -339,7 +420,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
 
   // 20 Kotak Grid Start F1 (bentuk U putih, sejajar 1:1 dengan posisi start mobil)
   const gridUp = new THREE.Vector3(0, 1, 0);
-  const gridSpacingT = 8 / data.lengthMeters;
+  const gridSpacingT = 16 / data.lengthMeters;
   const gridFrontGeo = new THREE.PlaneGeometry(2.4, 0.28);
   gridFrontGeo.rotateX(-Math.PI / 2);
   const gridSideGeo = new THREE.PlaneGeometry(0.22, 2.8);
@@ -354,7 +435,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number): BuiltCirc
     const pt = trackCurve.getPointAt(gt);
     const tangent = trackCurve.getTangentAt(gt).normalize();
     const right = new THREE.Vector3().crossVectors(tangent, gridUp).normalize();
-    const lane = (gi % 2 === 0 ? -1 : 1) * 2.2;
+    const lane = (gi % 2 === 0 ? -1 : 1) * 4.2;
     const py = Math.max(0.2, pt.y) + 0.045;
     const cx = pt.x + right.x * lane;
     const cz = pt.z + right.z * lane;

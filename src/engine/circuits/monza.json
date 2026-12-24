@@ -3,7 +3,7 @@
   "name": "Monza 1:1 Grand Prix",
   "lengthMeters": 5793,
   "totalLaps": 53,
-  "trackWidth": 12,
+  "trackWidth": 22,
   "pitWidth": 8,
   "mainSpline": [
     [-90, 0, 20],

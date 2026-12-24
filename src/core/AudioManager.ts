@@ -10,7 +10,8 @@ export type SfxName =
   | 'brake_screech'
   | 'ers_boost';
 
-const AUDIO_FILES: Record<SfxName | 'rain_ambience', string> = {
+const AUDIO_FILES: Record<SfxName | 'rain_ambience' | 'engine_real', string> = {
+  engine_real: '/audio/engine_real.mp3',
   rain_ambience: '/audio/rain_ambience.mp3',
   start_beep: '/audio/start_beep.mp3',
   lights_out: '/audio/lights_out.mp3',
@@ -49,6 +50,8 @@ export class AudioManager {
   private engineLowpass: BiquadFilterNode | null = null;
   private enginePeak: BiquadFilterNode | null = null;
   private engineMasterGain: GainNode | null = null;
+  private realEngineSource: AudioBufferSourceNode | null = null;
+  private realEngineGain: GainNode | null = null;
   private rainSource: AudioBufferSourceNode | null = null;
   private rainGain: GainNode | null = null;
   private lastGear = 0;
@@ -56,8 +59,11 @@ export class AudioManager {
   private smoothedRpm = 6200;
   private shiftCutUntil = 0;
   private blipUntil = 0;
+  private lastShiftTime = 0;
   private isLoaded = false;
   public enabled = true;
+
+  private silentUnlocked = false;
 
   public unlock(): void {
     if (!this.ctx) {
@@ -65,8 +71,21 @@ export class AudioManager {
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       void this.preloadAll();
-    } else if (this.ctx.state === 'suspended') {
+    }
+    if (this.ctx.state !== 'running') {
       void this.ctx.resume();
+    }
+    if (!this.silentUnlocked) {
+      try {
+        const buffer = this.ctx.createBuffer(1, 1, 22050);
+        const source = this.ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(this.ctx.destination);
+        source.start(0);
+        this.silentUnlocked = true;
+      } catch {
+        // Ignore if mobile browser blocks before next gesture
+      }
     }
   }
 
@@ -93,6 +112,7 @@ export class AudioManager {
     if (!on && this.ctx) {
       const now = this.ctx.currentTime;
       this.engineMasterGain?.gain.setTargetAtTime(0, now, 0.05);
+      this.realEngineGain?.gain.setTargetAtTime(0, now, 0.05);
       this.rainGain?.gain.setTargetAtTime(0, now, 0.05);
     }
   }
@@ -190,31 +210,48 @@ export class AudioManager {
     this.engineMasterGain = master;
   }
 
-  public updateEngine(speedKmh: number, isRacing: boolean): void {
+  public updateEngine(speedKmh: number, isRacing: boolean, forcedGear?: number): number {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running' || !isRacing || speedKmh <= 2) {
-      if (this.ctx && this.engineMasterGain) {
-        this.engineMasterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      if (this.ctx) {
+        const now = this.ctx.currentTime;
+        this.engineMasterGain?.gain.setTargetAtTime(0, now, 0.08);
+        this.realEngineGain?.gain.setTargetAtTime(0, now, 0.08);
       }
       this.lastGear = 0;
       this.lastSpeedKmh = speedKmh;
-      return;
+      return forcedGear ? Math.max(1, Math.min(8, forcedGear)) : 1;
     }
 
     this.initEngineSynth();
     if (!this.oscMain || !this.oscSub || !this.oscHarm || !this.oscTurbo || !this.engineMasterGain || !this.engineLowpass || !this.enginePeak || !this.turboGain) {
-      return;
-    }
-
-    let gear = 8;
-    for (let g = 1; g <= 8; g++) {
-      if (speedKmh < GEAR_SPEED_BOUNDS[g]) {
-        gear = g;
-        break;
-      }
+      return forcedGear ? Math.max(1, Math.min(8, forcedGear)) : 1;
     }
 
     const now = this.ctx.currentTime;
+    let gear = 8;
+    if (forcedGear !== undefined && forcedGear >= 1 && forcedGear <= 8) {
+      gear = Math.round(forcedGear);
+    } else {
+      for (let g = 1; g <= 8; g++) {
+        if (speedKmh < GEAR_SPEED_BOUNDS[g]) {
+          gear = g;
+          break;
+        }
+      }
+      // Hysteresis & jeda minimum 0.38s agar perpindahan gigi auto tidak terlalu cepat/bolak-balik
+      if (this.lastGear > 0 && gear !== this.lastGear) {
+        if (now - this.lastShiftTime < 0.38) {
+          gear = this.lastGear;
+        } else if (gear > this.lastGear && speedKmh < GEAR_SPEED_BOUNDS[this.lastGear] + 6) {
+          gear = this.lastGear;
+        } else if (gear < this.lastGear && speedKmh > GEAR_SPEED_BOUNDS[this.lastGear - 1] - 6) {
+          gear = this.lastGear;
+        }
+      }
+    }
+
     if (this.lastGear > 0 && gear !== this.lastGear) {
+      this.lastShiftTime = now;
       if (gear > this.lastGear) {
         this.shiftCutUntil = now + 0.055;
         this.playSfx('gear_shift', 0.22);
@@ -248,8 +285,36 @@ export class AudioManager {
     this.enginePeak.frequency.setTargetAtTime(550 + ((this.smoothedRpm - 6200) / 6400) * 850, now, 0.04);
 
     const isCut = now < this.shiftCutUntil;
-    const targetGain = isCut ? 0.04 : 0.09 + load * 0.075;
-    this.engineMasterGain.gain.setTargetAtTime(targetGain, now, isCut ? 0.008 : 0.04);
+    const synthGain = isCut ? 0.025 : 0.055 + load * 0.04;
+    this.engineMasterGain.gain.setTargetAtTime(synthGain, now, isCut ? 0.008 : 0.04);
+
+    // Layer rekaman asli ElevenLabs F1 V6 onboard (trimmed loop) mengikuti RPM
+    if (!this.realEngineSource || !this.realEngineGain) {
+      const realBuf = this.buffers.get('engine_real');
+      if (realBuf) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = realBuf;
+        src.loop = true;
+        if (realBuf.duration > 1.0) {
+          src.loopStart = 0.25;
+          src.loopEnd = realBuf.duration - 0.25;
+        }
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0;
+        src.connect(gain).connect(this.ctx.destination);
+        src.start(0, 0.25);
+        this.realEngineSource = src;
+        this.realEngineGain = gain;
+      }
+    }
+    if (this.realEngineSource && this.realEngineGain) {
+      const rpmNorm = (this.smoothedRpm - 6200) / 6400;
+      const realRate = 0.68 + rpmNorm * 0.72;
+      const realGain = isCut ? 0.03 : 0.18 * (0.4 + load * 0.6);
+      this.realEngineSource.playbackRate.setTargetAtTime(realRate, now, 0.04);
+      this.realEngineGain.gain.setTargetAtTime(realGain, now, isCut ? 0.008 : 0.05);
+    }
+    return gear;
   }
 
   public updateRain(isRaining: boolean): void {
@@ -275,6 +340,7 @@ export class AudioManager {
       this.oscSub?.stop();
       this.oscHarm?.stop();
       this.oscTurbo?.stop();
+      this.realEngineSource?.stop();
       this.rainSource?.stop();
       void this.ctx?.close();
     } catch {

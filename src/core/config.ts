@@ -1,4 +1,4 @@
-export const kAppVersionLabel = 'v0.0.9';
+export const kAppVersionLabel = 'v0.0.10';
 export const kAppEnv = import.meta.env?.MODE === 'production' ? 'prod' : 'local';
 
 export type QualityPreset = 'ultra-light' | 'balanced' | 'high';

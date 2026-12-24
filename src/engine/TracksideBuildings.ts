@@ -313,12 +313,28 @@ export function buildTrackBridges(
   }
   if (bridgePts.length === 0) return;
 
+  // Sampel seluruh lintasan untuk mencegah fondasi jembatan muncul di tengah track lain
+  const denseTrack = trackCurve.getPoints(360);
+  const clearDistSq = Math.pow(data.trackWidth * 0.65 + 2.8, 2);
+  const isPierClearOfTrack = (px: number, pz: number, bridgeY: number): boolean => {
+    for (let k = 0; k < denseTrack.length; k++) {
+      const tp = denseTrack[k];
+      if (tp.y >= bridgeY - 1.2) continue;
+      const dx = px - tp.x;
+      const dz = pz - tp.z;
+      if (dx * dx + dz * dz < clearDistSq) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   const pierGeo = new THREE.BoxGeometry(2.2, 1, 2.2);
   const pierMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, flatShading: true });
   const railGeo = new THREE.BoxGeometry(0.4, 1.1, 6.0);
   const railMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, flatShading: true });
 
-  const piers = new THREE.InstancedMesh(pierGeo, pierMat, bridgePts.length * 2);
+  const pierMatrices: THREE.Matrix4[] = [];
   const rails = new THREE.InstancedMesh(railGeo, railMat, bridgePts.length * 2);
   const dummy = new THREE.Object3D();
 
@@ -332,11 +348,13 @@ export function buildTrackBridges(
       const sz = pt.z + right.z * sideOffset * sign;
       const instIdx = idx * 2 + side;
 
-      dummy.position.set(sx, pt.y * 0.5, sz);
-      dummy.scale.set(1, Math.max(1, pt.y), 1);
-      dummy.rotation.set(0, 0, 0);
-      dummy.updateMatrix();
-      piers.setMatrixAt(instIdx, dummy.matrix);
+      if (isPierClearOfTrack(sx, sz, pt.y)) {
+        dummy.position.set(sx, pt.y * 0.5, sz);
+        dummy.scale.set(1, Math.max(1, pt.y), 1);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        pierMatrices.push(dummy.matrix.clone());
+      }
 
       dummy.position.set(sx, pt.y + 0.55, sz);
       dummy.scale.set(1, 1, 1);
@@ -346,8 +364,13 @@ export function buildTrackBridges(
     }
   });
 
-  piers.instanceMatrix.needsUpdate = true;
+  if (pierMatrices.length > 0) {
+    const piers = new THREE.InstancedMesh(pierGeo, pierMat, pierMatrices.length);
+    pierMatrices.forEach((m, i) => piers.setMatrixAt(i, m));
+    piers.instanceMatrix.needsUpdate = true;
+    group.add(piers);
+  }
   rails.instanceMatrix.needsUpdate = true;
-  group.add(piers, rails);
+  group.add(rails);
   disposables.push(pierGeo, pierMat, railGeo, railMat);
 }

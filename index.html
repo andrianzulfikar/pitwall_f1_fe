@@ -56,6 +56,8 @@
         </select>
         <button class="icon-btn manual-on" id="soundBtn" title="Toggle Audio SFX">Sound: On</button>
         <button class="icon-btn manual-on" id="manualBtn" title="Mode setir & gas manual vs Auto AI">Manual: On</button>
+        <button class="icon-btn" id="gearModeBtn" title="Toggle Gigi Otomatis / Manual (Q/E atau L1/R1)">Gear: Auto</button>
+        <span class="stat-pill" id="gearBadge" title="Gigi aktif">G1</span>
         <button class="icon-btn" id="restartBtn" title="Mulai ulang balapan dari lampu start">Restart</button>
         <button class="icon-btn" id="rainBtn" title="Toggle Hujan">Rain</button>
         <button class="icon-btn" id="scBtn" title="Toggle Safety Car">SC</button>
@@ -87,8 +89,9 @@
     </aside>
 
     <div class="rear-mirror hidden" id="rearMirror" aria-label="Kaca Spion">
-      <div class="mirror-label">REAR MIRROR</div>
-      <div class="mirror-track" id="mirrorTrack">Clear behind</div>
+      <div class="side-mirror-frame left" id="rearMirrorLeft"></div>
+      <div class="side-mirror-frame right" id="rearMirrorRight"></div>
+      <div class="mirror-track hidden" id="mirrorTrack"></div>
     </div>
 
     <div class="rotate-overlay" id="rotateOverlay">
@@ -120,20 +123,79 @@
       </div>
     </div>
 
+    <div id="pitAlertBanner" class="pit-alert-banner hidden">
+      <span id="pitAlertText">KERUSAKAN BERAT! Masuk pit sekarang.</span>
+      <button id="pitAlertBoxBtn" class="pit-alert-btn">BOX NOW</button>
+    </div>
+
+    <div id="rightGaugesHud" class="right-gauges-hud">
+      <div id="speedCircle" class="circle-gauge speed-circle"><span id="speedCircleVal">0</span></div>
+      <div id="gearCircle" class="circle-gauge gear-circle"><span id="gearCircleVal">1</span></div>
+      <div id="integrityCircle" class="circle-gauge integrity-circle" style="--pct:100;--ring:#10b981"><span id="integrityCircleVal">100%</span></div>
+    </div>
+
+    <div id="liveTrackWidget" class="live-track-widget">
+      <div class="live-rank-header" id="liveRankHeader">P19 / 20 · PLR</div>
+      <div class="room-rank-list" id="roomRankList"></div>
+      <canvas id="trackMinimapCanvas" width="176" height="112"></canvas>
+    </div>
+
+    <div id="startMenuOverlay" class="start-menu-overlay">
+      <div class="start-menu-card">
+        <div class="start-menu-kicker">GRAND PRIX 3D</div>
+        <h1 class="start-menu-title">PITWALL F1</h1>
+        <p class="start-menu-sub">Pilih sirkuit dan mode balapan untuk mulai.</p>
+        <div class="start-menu-circuit">
+          <label for="menuCircuitSelect">Sirkuit</label>
+          <select id="menuCircuitSelect">
+            <option value="monza">Monza (Italia)</option>
+            <option value="monaco">Monaco</option>
+            <option value="silverstone">Silverstone (UK)</option>
+            <option value="spa">Spa-Francorchamps</option>
+            <option value="suzuka">Suzuka (Jepang)</option>
+          </select>
+        </div>
+        <div class="mode-grid">
+          <button id="singlePlayerBtn" class="mode-btn">
+            <strong>Single Player</strong>
+            <span>Balapan offline lawan 19 AI · Keyboard, PS4 &amp; Touch</span>
+          </button>
+          <button id="multiplayerBtn" class="mode-btn primary">
+            <strong>Multiplayer</strong>
+            <span>Online Paddock Lobby &amp; Invite teman</span>
+            <span id="multiplayerLiveStats" class="mode-badge">Memuat room aktif...</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="onlineLobbyOverlay" class="lobby-overlay hidden"></div>
+    <div id="inviteToast" class="invite-toast hidden"></div>
+
     <div class="touch-controls" id="touchControls">
       <div class="touch-cluster left">
-        <button class="touch-btn" id="touchSteerLeftBtn">◀</button>
-        <button class="touch-btn" id="touchSteerRightBtn">▶</button>
-        <button class="touch-btn" id="touchDriverBtn">DRV<br/><small id="touchDriverCode">#14</small></button>
-        <button class="touch-btn" id="touchCamBtn">CAM</button>
+        <div class="touch-row-secondary">
+          <button class="touch-btn" id="touchDriverBtn" aria-label="Ganti Pembalap">DRV <small id="touchDriverCode">#14</small></button>
+          <button class="touch-btn" id="touchCamBtn" aria-label="Ganti Kamera">CAM</button>
+        </div>
+        <div class="touch-row-primary">
+          <button class="touch-btn steer" id="touchSteerLeftBtn" aria-label="Belok Kiri">◀</button>
+          <button class="touch-btn steer" id="touchSteerRightBtn" aria-label="Belok Kanan">▶</button>
+        </div>
       </div>
       <div class="touch-cluster right">
-        <button class="touch-btn warn" id="touchBrakeBtn">REM</button>
-        <button class="touch-btn gas" id="touchGasBtn">GAS</button>
-        <button class="touch-btn" id="touchPaceDownBtn">PACE -</button>
-        <button class="touch-btn" id="touchPaceUpBtn">PACE +</button>
-        <button class="touch-btn cyan" id="touchErsBtn">ERS</button>
-        <button class="touch-btn box" id="touchBoxBtn">BOX</button>
+        <div class="touch-row-secondary">
+          <button class="touch-btn" id="touchPaceDownBtn" aria-label="Turunkan Pace">PACE -</button>
+          <button class="touch-btn" id="touchPaceUpBtn" aria-label="Naikkan Pace">PACE +</button>
+          <button class="touch-btn cyan" id="touchErsBtn" aria-label="Mode ERS">ERS</button>
+          <button class="touch-btn box" id="touchBoxBtn" aria-label="Masuk Pit Stop">BOX</button>
+          <button class="touch-btn hidden" id="touchGearDownBtn" aria-label="Turun Gigi">G-</button>
+          <button class="touch-btn hidden" id="touchGearUpBtn" aria-label="Naik Gigi">G+</button>
+        </div>
+        <div class="touch-row-primary">
+          <button class="touch-btn warn" id="touchBrakeBtn" aria-label="Rem">REM</button>
+          <button class="touch-btn gas" id="touchGasBtn" aria-label="Gas">GAS</button>
+        </div>
       </div>
     </div>
 
