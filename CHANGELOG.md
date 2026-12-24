@@ -5,6 +5,16 @@ crashes, wrong values/config, race conditions, silent failures. Feature work,
 refactors, and performance-only changes are not listed here.
 Reverse-chronological, headings `## FE X.Y.Z (YYYY-MM-DD)`.
 
+## FE 0.0.13 (2026-12-24)
+- **Balapan ulang online langsung selesai saat lampu start padam.** Akar masalah: tamu yang masih di layar finis tetap mengirim waktu finis balapan lama, dan batas tunggu 60 detik dihitung dari waktu itu. Perbaikan: finis yang lebih tua dari awal balapan ini (`raceStartedAt`) diabaikan. Tes regresi: `test/onlineSync.test.ts`.
+- **Hitung mundur dilewati saat balapan ulang.** Akar masalah: `startedAt` balapan lama masih tersimpan di daftar room. Perbaikan: nilai lama diabaikan sampai server mengirim yang baru. Tes regresi: `test/onlineSync.test.ts`.
+- **Mobil yang mundur melompat maju di layar pemain lain.** Akar masalah: posisi selalu diproyeksikan ke depan. Perbaikan: mundur dikirim sebagai laju 0. Tes regresi: `test/onlineSync.test.ts`.
+- **Link undangan bilang room tidak ditemukan padahal ada.** Akar masalah: polling lobi pertama yang gagal dianggap daftar kosong. Perbaikan: menunggu daftar room pertama dari server. Tes regresi: `test/onlineSync.test.ts`.
+- **Tamu lewat link undangan tercatat sebagai host dan menimpa data room.** Perbaikan: tamu menunggu host seperti Join, dan hanya host yang menulis data room.
+- **Mobil pemain online bertumpuk di jalan pit, lalu tabrakan di pintu keluar.** Perbaikan: mobil menjaga jarak di jalan pit dan menunggu lampu keluar. Tes regresi: `test/pitLane.test.ts`.
+- **Label room tertinggal setelah keluar.** Akar masalah: balasan sinkron yang terlambat masih dipakai. Perbaikan: balasan dari room yang sudah ditinggalkan dibuang.
+- **Banner tunggu finis menutupi peringatan pit.** Perbaikan: banner turun ke bawah peringatan pit.
+
 ## FE 0.0.12 (2026-12-24)
 - **Tombol PIT membuat mobil diam dan Manual tetap On.** Akar masalah: tombol hanya menandai permintaan pit. Perbaikan: kemudi otomatis menyala sejak pit diminta sampai servis selesai, lalu Manual kembali On; menekan Manual membatalkan pit sukarela.
 - **Badge lap melompat ke 5/5.** Akar masalah: badge menampilkan lap pemimpin, dan melewati garis start pertama kali dihitung satu lap. Perbaikan: badge memakai lap pemain sendiri dan garis start pertama tidak dihitung.
