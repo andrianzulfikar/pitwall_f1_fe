@@ -316,6 +316,7 @@ sceneManager = new SceneManager(
       audio.playSfx('lights_out', 0.65);
     } else if (lastPhase === 'racing' && sim.racePhase === 'finished') {
       audio.playSfx('checkered_flag', 0.7);
+      if (sim.onlineDriverId !== null) onlineLobby.onRaceFinished();
     }
     lastPhase = sim.racePhase;
 
@@ -450,7 +451,8 @@ const onlineLobby = new OnlineLobby(onlineLobbyOverlay, inviteToast, mp, {
     joinLiveRace(mode, { roomId, circuitId, createNew, totalLaps }),
   onHttpRoomEnter: (roomCode, _circuitId, totalLaps, spectating) => {
     // Penonton tidak menyetir; mobil di layarnya dijalankan AI
-    if (spectating || sim.onlineSpectating) setManualDrive(!spectating);
+    if (spectating || sim.onlineSpectating || autoPitManualOff) setManualDrive(!spectating);
+    autoPitManualOff = false;
     const sid = mp.getLobbySessionId();
     let hash = 0;
     for (let i = 0; i < sid.length; i++) hash += sid.charCodeAt(i);
@@ -711,6 +713,8 @@ manualBtn.addEventListener('click', () => {
 
 const restartRace = () => {
   mp.forgetRaceStart();
+  // Slot grid online dipasang lagi di sinkron berikutnya
+  onlineGridSlot = -1;
   sim.reset();
   applyLocalPlayerName(localStorage.getItem('pitwall_player_name') || '');
   hud.render();

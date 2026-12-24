@@ -386,6 +386,8 @@ export class MultiplayerService {
         // Mundur dikirim sebagai laju 0: layar lain memproyeksikan laju selalu ke depan
         const speedKmh = sim.isReversing(myDriver.id) ? 0 : myDriver.speedKmh;
         const lead = myDriver.pitState === 'track' ? sim.progressPerSec(speedKmh) * (Number.isFinite(this.bestRttMs) ? this.bestRttMs / 2000 : 0) : 0;
+        // Balapan ditutup sebelum mobil ini finis: posisi lamanya tidak boleh terbaca sebagai peserta balapan berikutnya
+        const missedFinish = sim.racePhase === 'finished' && !myDriver.finishedAt;
         const res = await fetch(`${this.apiUrl}/lobby/sync`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -398,7 +400,7 @@ export class MultiplayerService {
             trackT: (myDriver.trackT + lead) % 1,
             laneOffset: myDriver.laneOffset,
             speedKmh,
-            lap: spectating ? SPECTATOR_LAP : myDriver.lap,
+            lap: spectating || missedFinish ? SPECTATOR_LAP : myDriver.lap,
             totalProgress: myDriver.totalProgress + lead,
             tyreCompound: myDriver.tyreCompound,
             carColor: getMyCarColor?.() || '#10b981',

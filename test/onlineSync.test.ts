@@ -12,7 +12,7 @@ function fakeBrowser(t: TestContext) {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1_800_000_000_000 });
   const store = new Map<string, string>();
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
-  const server = { peers: [] as Json[], rooms: [] as Json[], offline: false, sent: [] as Json[] };
+  const server = { peers: [] as Json[], rooms: [] as Json[], offline: false, sent: [] as Json[], roomWrites: [] as Json[] };
   Object.assign(globalThis, {
     sessionStorage: storage,
     localStorage: storage,
@@ -21,6 +21,7 @@ function fakeBrowser(t: TestContext) {
       if (server.offline) throw new Error('offline');
       const body = init?.body ? (JSON.parse(init.body) as Json) : {};
       if (url.endsWith('/lobby/sync')) server.sent.push(body);
+      if (url.endsWith('/lobby/room')) server.roomWrites.push(body);
       const reply = url.includes('/lobby/state') ? { users: [], rooms: server.rooms } : { peers: server.peers };
       return { ok: true, json: async () => ({ ...reply, serverNow: Date.now() }) };
     },
@@ -108,10 +109,8 @@ test('Online: mobil yang mundur tidak diproyeksikan maju di layar lain', async (
   assert.equal(server.sent[0].trackT, me.trackT);
 });
 
-test('Link undangan: polling lobi pertama gagal, room tetap dimasuki saat daftar room tiba', async (t) => {
-  const { server, wait, flush } = fakeBrowser(t);
-  server.offline = true;
-  server.rooms = [room(Date.now())];
+/** Lobi tanpa tampilan: hanya alur masuk room yang dites. */
+function lobbyUi() {
   const entered: string[] = [];
   const classes = new Set(['hidden']);
   const el = { classList: { add: (c: string) => classes.add(c), remove: (c: string) => classes.delete(c), contains: (c: string) => classes.has(c), toggle: () => false }, querySelector: () => null };
@@ -124,10 +123,68 @@ test('Link undangan: polling lobi pertama gagal, room tetap dimasuki saat daftar
     getDefaultLaps: () => 5,
   });
   Object.assign(ui, { mountShellOnce: () => undefined, patchDynamicSections: () => undefined });
+  return { ui, entered, inner: ui as unknown as { feedbackMsg: string; isRoomHost: boolean } };
+}
+
+test('Link undangan: polling lobi pertama gagal, room tetap dimasuki saat daftar room tiba', async (t) => {
+  const { server, wait, flush } = fakeBrowser(t);
+  server.offline = true;
+  server.rooms = [room(Date.now())];
+  const { ui, entered, inner } = lobbyUi();
   ui.handleIncomingUrlInvite();
   await flush();
-  assert.equal((ui as unknown as { feedbackMsg: string }).feedbackMsg, '', 'belum boleh bilang room tidak ada');
+  assert.equal(inner.feedbackMsg, '', 'belum boleh bilang room tidak ada');
   server.offline = false;
   await wait(2500);
   assert.deepEqual(entered, [ROOM]);
+});
+
+test('Link undangan: menutup lobi saat masih menghubungkan membatalkan undangan', async (t) => {
+  const { server, wait } = fakeBrowser(t);
+  server.offline = true;
+  server.rooms = [room(Date.now())];
+  const { ui, entered } = lobbyUi();
+  ui.handleIncomingUrlInvite();
+  ui.close();
+  server.offline = false;
+  await wait(5000);
+  assert.deepEqual(entered, []);
+});
+
+test('Balapan selesai: tamu ikut saat host memulai lagi, bukan masuk ulang ke balapan lama', async (t) => {
+  const { server, wait, flush } = fakeBrowser(t);
+  server.rooms = [room(Date.now())];
+  const { ui, entered } = lobbyUi();
+  ui.handleIncomingUrlInvite();
+  await flush();
+  assert.equal(entered.length, 1);
+  ui.onRaceFinished();
+  await wait(5000);
+  assert.equal(entered.length, 1, 'balapan lama tidak dimasuki lagi');
+  server.rooms = [room(Date.now())];
+  await wait(2500);
+  assert.equal(entered.length, 2);
+});
+
+test('Balapan selesai: host membuka lagi room untuk pemain baru', async (t) => {
+  const { server, flush } = fakeBrowser(t);
+  server.rooms = [room(Date.now())];
+  const { ui, inner } = lobbyUi();
+  ui.handleIncomingUrlInvite();
+  await flush();
+  inner.isRoomHost = true;
+  ui.onRaceFinished();
+  await flush();
+  assert.equal(server.roomWrites.at(-1)?.started, false);
+});
+
+test('Balapan ditutup sebelum finis: posisi lama tidak dikirim sebagai peserta', async (t) => {
+  const { server, flush } = fakeBrowser(t);
+  const mp = await lobby();
+  const sim = newSim();
+  sim.drivers[0].lap = 4;
+  sim.racePhase = 'finished';
+  mp.startHttpRaceSync(ROOM, sim, () => sim.drivers[0].id);
+  await flush();
+  assert.equal(server.sent[0].lap, 200, 'baris penonton, dilewati semua layar');
 });

@@ -6,6 +6,11 @@ refactors, and performance-only changes are not listed here.
 Reverse-chronological, headings `## FE X.Y.Z (YYYY-MM-DD)`.
 
 ## FE 0.0.13 (2026-12-24)
+- **Masuk room yang balapannya sudah selesai langsung ke layar finis, dan tamu tidak ikut balapan ulang host.** Akar masalah: room tetap bertanda "sudah mulai" setelah balapan selesai. Perbaikan: host membuka lagi room saat balapan selesai, dan tamu masuk saat host memulai lagi. Tes regresi: `test/onlineSync.test.ts`.
+- **Pemain yang tidak sempat finis muncul di balapan berikutnya dengan lap lama.** Perbaikan: posisinya tidak lagi dikirim sebagai peserta setelah balapan ditutup. Tes regresi: `test/onlineSync.test.ts`.
+- **Menutup lobi tidak membatalkan link undangan yang masih menghubungkan.** Tes regresi: `test/onlineSync.test.ts`.
+- **Penonton mendapat kemudi manual bila sebelumnya sedang di pit.** Perbaikan: status pit otomatis dihapus saat masuk room.
+- **Race Again di room online menumpuk pemain di kotak start yang sama.** Perbaikan: slot grid dipasang ulang.
 - **Balapan ulang online langsung selesai saat lampu start padam.** Akar masalah: tamu yang masih di layar finis tetap mengirim waktu finis balapan lama, dan batas tunggu 60 detik dihitung dari waktu itu. Perbaikan: finis yang lebih tua dari awal balapan ini (`raceStartedAt`) diabaikan. Tes regresi: `test/onlineSync.test.ts`.
 - **Hitung mundur dilewati saat balapan ulang.** Akar masalah: `startedAt` balapan lama masih tersimpan di daftar room. Perbaikan: nilai lama diabaikan sampai server mengirim yang baru. Tes regresi: `test/onlineSync.test.ts`.
 - **Mobil yang mundur melompat maju di layar pemain lain.** Akar masalah: posisi selalu diproyeksikan ke depan. Perbaikan: mundur dikirim sebagai laju 0. Tes regresi: `test/onlineSync.test.ts`.

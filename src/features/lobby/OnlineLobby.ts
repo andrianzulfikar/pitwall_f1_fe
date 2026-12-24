@@ -58,6 +58,8 @@ export class OnlineLobby {
   private activeRoomId = '';
   private isRoomHost = false;
   private raceLaunched = false;
+  /** `startedAt` balapan terakhir yang dimasuki, supaya balapan yang sudah selesai tidak dimasuki lagi. */
+  private launchedAt = 0;
   private activeCircuit: CircuitId = 'monza';
   /** Lap room aktif: pilihan host, atau lap room yang kita masuki sebagai tamu. */
   private activeLaps = DEFAULT_TOTAL_LAPS;
@@ -118,7 +120,7 @@ export class OnlineLobby {
           // Auto-start guest ketika host menekan 'Mulai Balapan'
           if (this.mp.isHttpLobbyMode() && this.activeRoomCode && !this.raceLaunched && !this.isRoomHost) {
             const myRoom = rooms.find((r) => r.roomCode === this.activeRoomCode);
-            if (myRoom?.started) {
+            if (myRoom?.started && myRoom.startedAt !== this.launchedAt) {
               this.raceLaunched = true;
               this.enterHttpRoom(myRoom.roomCode, myRoom.roomId, (myRoom.circuitId as CircuitId) || this.activeCircuit, myRoom.players, true, this.lapsOf(myRoom.roomCode));
               return;
@@ -158,6 +160,8 @@ export class OnlineLobby {
     // Disimpan lokal: open() mengembalikan activeCircuit ke default
     const linkCircuit = CIRCUITS.find((c) => c.id === circuit)?.id;
     void this.open().then(async () => {
+      // Lobi ditutup saat masih menghubungkan: undangan batal
+      if (!this.isOpen()) return;
       if (linkCircuit) this.activeCircuit = linkCircuit;
       if (this.mp.isHttpLobbyMode()) {
         this.linkRoomId = roomId;
@@ -196,6 +200,7 @@ export class OnlineLobby {
     this.activeRoomId = roomId;
     this.activeCircuit = circuitId;
     this.activeLaps = totalLaps;
+    this.launchedAt = this.rooms.find((r) => r.roomCode === roomCode)?.startedAt ?? 0;
     // Tamu tidak menulis data room: room dan waktu start milik host
     if (this.isRoomHost) this.mp.registerHostedRoom(roomCode, roomId, circuitId, players, started, totalLaps);
     else this.mp.markJoinedRoom(roomCode, roomId, circuitId);
@@ -206,6 +211,15 @@ export class OnlineLobby {
     }
     this.cb.onHttpRoomEnter?.(roomCode, circuitId, totalLaps, spectating);
     this.close();
+  }
+
+  /** Balapan online selesai: room kembali menunggu host menekan Mulai Balapan. */
+  public onRaceFinished(): void {
+    if (!this.mp.isHttpLobbyMode() || !this.activeRoomCode) return;
+    this.raceLaunched = false;
+    if (!this.isRoomHost) return;
+    const players = this.rooms.find((r) => r.roomCode === this.activeRoomCode)?.players ?? 1;
+    this.mp.registerHostedRoom(this.activeRoomCode, this.activeRoomId, this.activeCircuit, players, false, this.activeLaps);
   }
 
   private waitInHttpRoom(roomCode: string, roomId: string, circuitId: CircuitId, players: number, asHost: boolean): void {
