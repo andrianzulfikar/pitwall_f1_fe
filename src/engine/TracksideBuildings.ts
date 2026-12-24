@@ -1,16 +1,111 @@
 import * as THREE from 'three';
 import { F1_TEAMS } from '../core/config';
 import { CircuitBounds, CircuitConfig } from './circuits';
+import { PIT_BAY_SPACING_M, PitLayout } from './PitBays';
+import { FENCE_MIN_ELEVATION_M } from './RaceSimulation';
+
+/** Panjang gedung & teluk tiap tim (m); sisanya celah antar tim untuk melipir masuk/keluar. */
+const BAY_LENGTH_M = 12;
+/** Setengah lebar teluk servis (mobil + kru) dan kedalaman garasi di belakangnya (m). */
+const BAY_HALF_DEPTH_M = 4.2;
+const GARAGE_DEPTH_M = 6;
+const CANOPY_HEIGHT_M = 5;
 
 /**
- * Menambahkan detail bangunan kompleks Pit & Paddock:
+ * Gedung pit per tim di kanan jalan pit: teluk servis beratap (tanpa tiang di sisi jalan, supaya mobil bisa melipir
+ * masuk & keluar), garasi di belakangnya, garis teluk warna tim, dan papan nama tim.
+ */
+export function buildTeamPitBuildings(
+  group: THREE.Group,
+  layout: PitLayout,
+  pitWidth: number,
+  disposables: Array<{ dispose: () => void }>
+): void {
+  const count = F1_TEAMS.length;
+  const bayZ = layout.laneZ + layout.bayOffsetM;
+  const frontZ = bayZ - BAY_HALF_DEPTH_M;
+  const garageZ = bayZ + BAY_HALF_DEPTH_M + GARAGE_DEPTH_M / 2;
+  const laneEdgeZ = layout.laneZ + pitWidth / 2;
+
+  // Pelataran beton dari tepi jalan pit sampai garasi, sedikit di bawah aspal jalan pit
+  const apronDepth = bayZ + BAY_HALF_DEPTH_M - laneEdgeZ + 0.5;
+  const apronGeo = new THREE.PlaneGeometry(count * PIT_BAY_SPACING_M + 10, apronDepth);
+  apronGeo.rotateX(-Math.PI / 2);
+  const apronMat = new THREE.MeshLambertMaterial({ color: 0x64748b, flatShading: true });
+  const apron = new THREE.Mesh(apronGeo, apronMat);
+  apron.position.set(layout.centerX, 0.22, laneEdgeZ - 0.5 + apronDepth / 2);
+  group.add(apron);
+  disposables.push(apronGeo, apronMat);
+
+  const garageGeo = new THREE.BoxGeometry(BAY_LENGTH_M, CANOPY_HEIGHT_M, GARAGE_DEPTH_M);
+  const doorGeo = new THREE.BoxGeometry(BAY_LENGTH_M - 3, 3.4, 0.2);
+  const roofGeo = new THREE.BoxGeometry(BAY_LENGTH_M, 0.4, BAY_HALF_DEPTH_M * 2 + GARAGE_DEPTH_M);
+  const lineGeo = new THREE.BoxGeometry(BAY_LENGTH_M, 0.06, 0.35);
+  const wallMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, flatShading: true });
+  const doorMat = new THREE.MeshLambertMaterial({ color: 0x0f172a, flatShading: true });
+  const teamMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
+  disposables.push(garageGeo, doorGeo, roofGeo, lineGeo, wallMat, doorMat, teamMat);
+
+  const garages = new THREE.InstancedMesh(garageGeo, wallMat, count);
+  const doors = new THREE.InstancedMesh(doorGeo, doorMat, count);
+  const roofs = new THREE.InstancedMesh(roofGeo, teamMat, count);
+  const lines = new THREE.InstancedMesh(lineGeo, teamMat, count);
+  const m = new THREE.Matrix4();
+  const color = new THREE.Color();
+  const signGeo = new THREE.PlaneGeometry(BAY_LENGTH_M, 1.5);
+  // Menghadap jalan pit (-z)
+  signGeo.rotateY(Math.PI);
+  disposables.push(signGeo);
+
+  F1_TEAMS.forEach((team, i) => {
+    const { x } = layout.bays[i];
+    garages.setMatrixAt(i, m.makeTranslation(x, CANOPY_HEIGHT_M / 2, garageZ));
+    doors.setMatrixAt(i, m.makeTranslation(x, 1.9, garageZ - GARAGE_DEPTH_M / 2));
+    roofs.setMatrixAt(i, m.makeTranslation(x, CANOPY_HEIGHT_M + 0.2, bayZ + GARAGE_DEPTH_M / 2));
+    roofs.setColorAt(i, color.setHex(team.roofColor));
+    lines.setMatrixAt(i, m.makeTranslation(x, 0.24, frontZ));
+    lines.setColorAt(i, color.setHex(team.color));
+
+    const signTex = createTeamSignTexture(team.name, team.color);
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
+    const sign = new THREE.Mesh(signGeo, signMat);
+    sign.position.set(x, CANOPY_HEIGHT_M + 0.55, frontZ - 0.05);
+    group.add(sign);
+    disposables.push(signTex, signMat);
+  });
+  group.add(garages, doors, roofs, lines);
+}
+
+function createTeamSignTexture(name: string, teamColor: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#0b1120';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = `#${teamColor.toString(16).padStart(6, '0')}`;
+  ctx.fillRect(0, 54, c.width, 10);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 38px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(name.toUpperCase(), c.width / 2, 28);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Menambahkan detail bangunan kompleks Pit & Paddock, di belakang & setelah deretan gedung pit (`lastBayX`):
  * Race Control Tower, Paddock Club VIP, 10 Team Motorhomes, 10 Logistics Trucks,
  * Medical Center + Helipad, dan Podium.
  */
 export function buildPitAndPaddockDetails(
   group: THREE.Group,
+  lastBayX: number,
   disposables: Array<{ dispose: () => void }>
 ): void {
+  const towerX = lastBayX + 18;
   const glassMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8, flatShading: true });
   const darkMat = new THREE.MeshLambertMaterial({ color: 0x0f172a, flatShading: true });
   const whiteMat = new THREE.MeshLambertMaterial({ color: 0xf1f5f9, flatShading: true });
@@ -22,9 +117,9 @@ export function buildPitAndPaddockDetails(
   const towerBaseGeo = new THREE.BoxGeometry(6.5, 13, 6.5);
   const towerDeckGeo = new THREE.BoxGeometry(8.2, 3.2, 8.2);
   const towerBase = new THREE.Mesh(towerBaseGeo, darkMat);
-  towerBase.position.set(56, 6.5, 44);
+  towerBase.position.set(towerX, 6.5, 48);
   const towerDeck = new THREE.Mesh(towerDeckGeo, glassMat);
-  towerDeck.position.set(56, 13.5, 44);
+  towerDeck.position.set(towerX, 13.5, 48);
   group.add(towerBase, towerDeck);
   disposables.push(towerBaseGeo, towerDeckGeo);
 
@@ -32,9 +127,9 @@ export function buildPitAndPaddockDetails(
   const vipBodyGeo = new THREE.BoxGeometry(58, 7.5, 11);
   const vipRoofGeo = new THREE.BoxGeometry(62, 0.8, 13);
   const vipBody = new THREE.Mesh(vipBodyGeo, darkMat);
-  vipBody.position.set(-4, 3.75, 54);
+  vipBody.position.set(-4, 3.75, 62.5);
   const vipRoof = new THREE.Mesh(vipRoofGeo, whiteMat);
-  vipRoof.position.set(-4, 7.9, 54);
+  vipRoof.position.set(-4, 7.9, 62.5);
   group.add(vipBody, vipRoof);
   disposables.push(vipBodyGeo, vipRoofGeo);
 
@@ -51,14 +146,14 @@ export function buildPitAndPaddockDetails(
   const color = new THREE.Color();
   F1_TEAMS.forEach((team, idx) => {
     const xPos = -48 + idx * 9.8;
-    dummy.position.set(xPos, 2.6, 65);
+    dummy.position.set(xPos, 2.6, 79);
     dummy.rotation.set(0, 0, 0);
     dummy.updateMatrix();
     motorhomes.setMatrixAt(idx, dummy.matrix);
     color.setHex(team.color);
     motorhomes.setColorAt(idx, color);
 
-    dummy.position.set(xPos, 1.9, 80);
+    dummy.position.set(xPos, 1.9, 94);
     dummy.updateMatrix();
     trucks.setMatrixAt(idx, dummy.matrix);
     trucks.setColorAt(idx, color);
@@ -73,23 +168,23 @@ export function buildPitAndPaddockDetails(
   // 4. Medical Center + Helipad (H)
   const medGeo = new THREE.BoxGeometry(12, 4.2, 9);
   const med = new THREE.Mesh(medGeo, whiteMat);
-  med.position.set(60, 2.1, 52);
+  med.position.set(towerX, 2.1, 62);
   const padGeo = new THREE.CylinderGeometry(7, 7, 0.25, 16);
   const pad = new THREE.Mesh(padGeo, darkMat);
-  pad.position.set(60, 0.15, 68);
+  pad.position.set(towerX, 0.15, 78);
   const crossGeo = new THREE.BoxGeometry(4.5, 0.3, 1.2);
   const cross1 = new THREE.Mesh(crossGeo, redMat);
-  cross1.position.set(60, 4.3, 52);
+  cross1.position.set(towerX, 4.3, 62);
   const cross2 = new THREE.Mesh(crossGeo, redMat);
   cross2.rotation.y = Math.PI / 2;
-  cross2.position.set(60, 4.3, 52);
+  cross2.position.set(towerX, 4.3, 62);
   group.add(med, pad, cross1, cross2);
   disposables.push(medGeo, padGeo, crossGeo);
 
   // 5. Podium Structure (P1, P2, P3 di dekat pit exit)
   const podBaseGeo = new THREE.BoxGeometry(8, 2.2, 4);
   const podBase = new THREE.Mesh(podBaseGeo, goldMat);
-  podBase.position.set(80, 1.1, 46);
+  podBase.position.set(towerX + 14, 1.1, 48);
   group.add(podBase);
   disposables.push(podBaseGeo);
 }
@@ -311,6 +406,11 @@ export function buildTrackBridges(
       bridgePts.push({ pt, tangent: trackCurve.getTangentAt(t).normalize() });
     }
   }
+  // Pagar dibangun walau tidak ada ruas setinggi pilar (>= 4,2 m)
+  const fenceGeo = buildBridgeFenceGeometry(trackCurve, data.trackWidth * 0.5 + 1.4);
+  const fenceMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, flatShading: true, side: THREE.DoubleSide });
+  group.add(new THREE.Mesh(fenceGeo, fenceMat));
+  disposables.push(fenceGeo, fenceMat);
   if (bridgePts.length === 0) return;
 
   // Sampel seluruh lintasan untuk mencegah fondasi jembatan muncul di tengah track lain
@@ -331,14 +431,10 @@ export function buildTrackBridges(
 
   const pierGeo = new THREE.BoxGeometry(2.2, 1, 2.2);
   const pierMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, flatShading: true });
-  const railGeo = new THREE.BoxGeometry(0.4, 1.1, 6.0);
-  const railMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, flatShading: true });
-
   const pierMatrices: THREE.Matrix4[] = [];
-  const rails = new THREE.InstancedMesh(railGeo, railMat, bridgePts.length * 2);
   const dummy = new THREE.Object3D();
 
-  bridgePts.forEach(({ pt, tangent }, idx) => {
+  bridgePts.forEach(({ pt, tangent }) => {
     const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
     const sideOffset = data.trackWidth * 0.5 + 1.4;
 
@@ -346,7 +442,6 @@ export function buildTrackBridges(
       const sign = side === 0 ? -1 : 1;
       const sx = pt.x + right.x * sideOffset * sign;
       const sz = pt.z + right.z * sideOffset * sign;
-      const instIdx = idx * 2 + side;
 
       if (isPierClearOfTrack(sx, sz, pt.y)) {
         dummy.position.set(sx, pt.y * 0.5, sz);
@@ -355,12 +450,6 @@ export function buildTrackBridges(
         dummy.updateMatrix();
         pierMatrices.push(dummy.matrix.clone());
       }
-
-      dummy.position.set(sx, pt.y + 0.55, sz);
-      dummy.scale.set(1, 1, 1);
-      dummy.lookAt(sx + tangent.x, pt.y + 0.55, sz + tangent.z);
-      dummy.updateMatrix();
-      rails.setMatrixAt(instIdx, dummy.matrix);
     }
   });
 
@@ -370,7 +459,47 @@ export function buildTrackBridges(
     piers.instanceMatrix.needsUpdate = true;
     group.add(piers);
   }
-  rails.instanceMatrix.needsUpdate = true;
-  group.add(rails);
-  disposables.push(pierGeo, pierMat, railGeo, railMat);
+  disposables.push(pierGeo, pierMat);
+}
+
+const FENCE_HEIGHT_M = 1.1;
+/** Jarak sampel pagar (m): cukup rapat agar pagar menerus mengikuti tikungan jembatan. */
+const FENCE_SAMPLE_M = 2;
+
+/**
+ * Pagar menerus di kedua sisi setiap ruas trek yang setinggi >= FENCE_MIN_ELEVATION_M
+ * (ambang yang sama dipakai simulasi untuk menahan mobil). Dulu pagar berupa kotak 6 m tiap ~48 m, banyak celah.
+ */
+function buildBridgeFenceGeometry(trackCurve: THREE.CatmullRomCurve3, sideOffset: number): THREE.BufferGeometry {
+  const up = new THREE.Vector3(0, 1, 0);
+  const count = Math.max(60, Math.ceil(trackCurve.getLength() / FENCE_SAMPLE_M));
+  const samples: Array<{ pt: THREE.Vector3; right: THREE.Vector3; fenced: boolean }> = [];
+  for (let i = 0; i <= count; i++) {
+    const t = (i % count) / count;
+    const pt = trackCurve.getPointAt(t);
+    const right = new THREE.Vector3().crossVectors(trackCurve.getTangentAt(t).normalize(), up).normalize();
+    samples.push({ pt, right, fenced: Math.max(0.2, pt.y) >= FENCE_MIN_ELEVATION_M });
+  }
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const a = samples[i];
+    const b = samples[i + 1];
+    if (!a.fenced || !b.fenced) continue;
+    for (const sign of [-1, 1]) {
+      const base = positions.length / 3;
+      for (const s of [a, b]) {
+        const x = s.pt.x + s.right.x * sideOffset * sign;
+        const z = s.pt.z + s.right.z * sideOffset * sign;
+        const deckY = Math.max(0.2, s.pt.y) + 0.09;
+        positions.push(x, deckY, z, x, deckY + FENCE_HEIGHT_M, z);
+      }
+      indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
 }

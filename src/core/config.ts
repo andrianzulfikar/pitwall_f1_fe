@@ -1,5 +1,15 @@
-export const kAppVersionLabel = 'v0.0.11';
+export const kAppVersionLabel = 'v0.0.12';
 export const kAppEnv = import.meta.env?.MODE === 'production' ? 'prod' : 'local';
+
+/** Jumlah lap balapan: default 5, pilihan sama di menu Single Player & lobi host, dibatasi juga di LobbyFn BE. */
+export const DEFAULT_TOTAL_LAPS = 5;
+export const MAX_TOTAL_LAPS = 30;
+export const LAP_OPTIONS = [1, 3, 5, 10, 15, 20, 30] as const;
+
+/** Nama pemain masuk ke innerHTML HUD: buang karakter HTML di sini, jangan hanya mengandalkan filter BE. */
+export function cleanPlayerName(raw: unknown): string {
+  return String(raw ?? '').replace(/[<>&"'`]/g, '').trim().slice(0, 24);
+}
 
 export type QualityPreset = 'ultra-light' | 'balanced' | 'high';
 export type CameraPreset = 'line' | 'wide' | 'follow' | 'onboard' | 'chase' | 'pit' | 'paddock' | 'circuit';
