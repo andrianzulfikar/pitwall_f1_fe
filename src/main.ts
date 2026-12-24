@@ -1,6 +1,6 @@
 import './style.css';
 import { AudioManager } from './core/AudioManager';
-import { CameraPreset, F1_TEAMS, kAppVersionLabel, QualityPreset, TimeOfDay } from './core/config';
+import { CameraPreset, cleanPlayerName, DEFAULT_TOTAL_LAPS, F1_TEAMS, kAppVersionLabel, LAP_OPTIONS, QualityPreset, TimeOfDay } from './core/config';
 import { GamepadController } from './core/GamepadController';
 import { installGlobalErrorHandlers, logger } from './core/logger';
 import { CircuitId } from './engine/circuits';
@@ -13,6 +13,7 @@ import { ConnectRoomOptions, MultiplayerService } from './services/MultiplayerSe
 import { getLang, setLang, startDomTranslation, t } from './core/i18n';
 
 const SAVE_STORAGE_KEY = 'pitwall_f1_save_v1';
+const LAPS_STORAGE_KEY = 'pitwall_total_laps';
 const CAMERA_ORDER: CameraPreset[] = ['line', 'wide', 'follow', 'onboard', 'chase', 'pit', 'paddock', 'circuit'];
 const TIME_ORDER: TimeOfDay[] = ['day', 'afternoon', 'night'];
 const TIME_LABEL: Record<TimeOfDay, string> = { day: 'Siang', afternoon: 'Sore', night: 'Malam' };
@@ -36,6 +37,7 @@ const zoomLabel = document.getElementById('zoomLabel')!;
 const versionBadge = document.getElementById('versionBadge')!;
 const qualitySelect = document.getElementById('qualitySelect') as HTMLSelectElement;
 const circuitSelect = document.getElementById('circuitSelect') as HTMLSelectElement;
+const cameraSelect = document.getElementById('cameraSelect') as HTMLSelectElement;
 const rainBtn = document.getElementById('rainBtn')!;
 const scBtn = document.getElementById('scBtn')!;
 const manualBtn = document.getElementById('manualBtn')!;
@@ -87,9 +89,7 @@ const sim = new RaceSimulation(
 
 function setCameraByPreset(preset: CameraPreset): void {
   currentCamIndex = CAMERA_ORDER.indexOf(preset);
-  document.querySelectorAll('.cam-btn').forEach((b) => {
-    b.classList.toggle('active', (b as HTMLButtonElement).dataset.cam === preset);
-  });
+  cameraSelect.value = preset;
   if (hud) {
     hud.isOnboardCam = preset === 'onboard';
     hud.render();
@@ -125,6 +125,12 @@ function stepSelectedErs(dir: -1 | 1): void {
   hud.render();
 }
 
+function toggleSelectedPit(): void {
+  sim.toggleBoxRequest(hud.selectedDriverId);
+  mp.sendCommand(hud.selectedDriverId, 'box');
+  hud.render();
+}
+
 const gamepad = new GamepadController({
   onConnectionChange: (connected) => {
     gamepadBadge.textContent = connected ? 'PS4: Ready' : 'PS4: Off';
@@ -133,18 +139,14 @@ const gamepad = new GamepadController({
       speaker: 'System · Controller',
       lap: sim.getLeaderLap(),
       text: connected
-        ? 'DualShock 4 terhubung! L1/R1 pilih mobil, D-Pad atur Pace/ERS, X untuk Box.'
+        ? 'DualShock 4 terhubung! L1/R1 pilih mobil, D-Pad atur Pace/ERS, X untuk masuk pit.'
         : 'Controller PS4 terputus.',
     });
   },
   onSwitchDriver: switchActiveDriver,
   onStepPace: stepSelectedPace,
   onStepErs: stepSelectedErs,
-  onToggleBox: () => {
-    sim.toggleBoxRequest(hud.selectedDriverId);
-    mp.sendCommand(hud.selectedDriverId, 'box');
-    hud.render();
-  },
+  onToggleBox: () => toggleSelectedPit(),
   onCycleTyre: () => {
     const d = sim.drivers.find((x) => x.id === hud.selectedDriverId);
     if (!d) return;
@@ -193,7 +195,7 @@ function toDriverCode(name: string): string {
 }
 
 function applyLocalPlayerName(name: string): void {
-  const clean = name.trim().slice(0, 24);
+  const clean = cleanPlayerName(name);
   if (!clean) return;
   const drv = sim.drivers.find((d) => d.id === hud?.selectedDriverId) ?? sim.drivers[0];
   if (!drv) return;
@@ -207,21 +209,11 @@ const integrityCircle = document.getElementById('integrityCircle');
 const integrityCircleVal = document.getElementById('integrityCircleVal');
 const pitAlertBanner = document.getElementById('pitAlertBanner');
 const pitAlertText = document.getElementById('pitAlertText');
-const pitAlertBoxBtn = document.getElementById('pitAlertBoxBtn');
-
-pitAlertBoxBtn?.addEventListener('click', () => {
-  sim.toggleBoxRequest(hud.selectedDriverId);
-  pitAlertBanner?.classList.add('hidden');
-  hud.render();
-});
 
 function updateDamageHud(): void {
   const d = sim.drivers.find((x) => x.id === hud?.selectedDriverId);
   if (!d) return;
-  const healthPct = Math.max(
-    0,
-    Math.min(100, Math.round((1 - d.bodyDamage * 0.7 - (d.detachedWheel !== 'none' ? 0.35 : 0)) * 100))
-  );
+  const healthPct = RaceSimulation.integrityPct(d);
   if (speedCircleVal) speedCircleVal.textContent = String(Math.round(d.speedKmh));
   if (integrityCircleVal) integrityCircleVal.textContent = `${healthPct}%`;
   if (integrityCircle) {
@@ -229,15 +221,16 @@ function updateDamageHud(): void {
     integrityCircle.style.setProperty('--pct', String(healthPct));
     integrityCircle.style.setProperty('--ring', ringColor);
   }
-  const needsPit = (healthPct <= 55 || d.detachedWheel !== 'none') && d.pitState === 'track' && !d.boxRequested;
+  // Pit wajib diatur otomatis oleh simulasi; banner hanya memberi tahu
+  const needsPit = RaceSimulation.mustPit(d) && d.pitState === 'track';
   if (pitAlertBanner) {
     pitAlertBanner.classList.toggle('hidden', !needsPit);
   }
   if (pitAlertText && needsPit) {
     pitAlertText.textContent =
       d.detachedWheel !== 'none'
-        ? 'BAN LEPAS! Masuk pit untuk ganti ban & perbaikan!'
-        : t('INTEGRITY {pct}%! Masuk pit untuk perbaikan body.', { pct: healthPct });
+        ? t('Ban lepas! Mobil masuk pit otomatis untuk ganti ban.')
+        : t('Integritas {pct}%! Mobil masuk pit otomatis untuk perbaikan.', { pct: healthPct });
   }
 }
 
@@ -279,8 +272,11 @@ sceneManager = new SceneManager(
       }
       lastPitState = activeDriver.pitState;
 
-      // Pit lane masuk & box: AI mengambil alih; saat pit_out kemudi kembali agar mobil menunggu gas di pintu keluar
-      const headingToPit = activeDriver.pitState === 'pit_in' || activeDriver.pitState === 'pit_box';
+      // Sejak pit diminta sampai servis selesai AI yang menyetir; saat pit_out kemudi kembali agar mobil menunggu gas di pintu keluar
+      const headingToPit =
+        activeDriver.pitState === 'pit_in' ||
+        activeDriver.pitState === 'pit_box' ||
+        (activeDriver.pitState === 'track' && activeDriver.boxRequested);
       if (headingToPit && sim.manualDriveEnabled && sim.manualDriverId === activeDriver.id) {
         autoPitManualOff = true;
         setManualDrive(false);
@@ -329,14 +325,21 @@ if (savedPlayerName) applyLocalPlayerName(savedPlayerName);
 const onlineLobbyOverlay = document.getElementById('onlineLobbyOverlay')!;
 const inviteToast = document.getElementById('inviteToast')!;
 
+function savedTotalLaps(): number {
+  const laps = Number(localStorage.getItem(LAPS_STORAGE_KEY));
+  return LAP_OPTIONS.includes(laps as (typeof LAP_OPTIONS)[number]) ? laps : DEFAULT_TOTAL_LAPS;
+}
+
 function leaveLiveRace(): void {
   mp.stopHttpRaceSync(sim);
   mp.disconnect();
   sim.isRemoteControlled = false;
   sim.setPlayerTeam(0);
+  // Lap host hanya berlaku di room; balapan lokal kembali ke pilihan pemain
+  sim.setTotalLaps(savedTotalLaps());
+  hud.render();
   netBadge.textContent = 'Offline';
   netBadge.classList.remove('gamepad-on');
-  onlineBtn.textContent = 'Online';
 }
 
 async function joinLiveRace(mode: 'player' | 'spectator', opts?: ConnectRoomOptions): Promise<string | null> {
@@ -355,18 +358,15 @@ async function joinLiveRace(mode: 'player' | 'spectator', opts?: ConnectRoomOpti
       sim,
       (status) => {
         if (status.role === 'player') {
-          const teamName = F1_TEAMS[status.teamIndex]?.name ?? `Tim ${status.teamIndex + 1}`;
+          const teamName = F1_TEAMS[status.teamIndex]?.name ?? t('Tim {n}', { n: status.teamIndex + 1 });
           netBadge.textContent = `${teamName} (${status.activePlayers}/10)`;
           netBadge.classList.add('gamepad-on');
-          onlineBtn.textContent = 'Lobby';
         } else if (status.role === 'spectator') {
           netBadge.textContent = `Spectator (${status.spectators})`;
           netBadge.classList.add('gamepad-on');
-          onlineBtn.textContent = 'Lobby';
         } else {
           netBadge.textContent = 'Offline';
           netBadge.classList.remove('gamepad-on');
-          onlineBtn.textContent = 'Online';
         }
       },
       (driverId, compound) => sceneManager.updateCarTyre(driverId, compound),
@@ -383,19 +383,20 @@ async function joinLiveRace(mode: 'player' | 'spectator', opts?: ConnectRoomOpti
 
 let onlineGridSlot = -1;
 const onlineLobby = new OnlineLobby(onlineLobbyOverlay, inviteToast, mp, {
-  onCreateOrJoin: ({ mode, roomId, circuitId, createNew }) =>
-    joinLiveRace(mode, { roomId, circuitId, createNew }),
-  onHttpRoomEnter: (roomCode) => {
+  onCreateOrJoin: ({ mode, roomId, circuitId, createNew, totalLaps }) =>
+    joinLiveRace(mode, { roomId, circuitId, createNew, totalLaps }),
+  onHttpRoomEnter: (roomCode, _circuitId, totalLaps) => {
     const sid = mp.getLobbySessionId();
     let hash = 0;
     for (let i = 0; i < sid.length; i++) hash += sid.charCodeAt(i);
     sim.startIntroCountdown(10);
+    // Jumlah lap mengikuti pilihan host room
+    sim.setTotalLaps(totalLaps);
     applyLocalPlayerName(localStorage.getItem('pitwall_player_name') || '');
     // Slot sementara sampai daftar pemain room diterima; sesudahnya urut sessionId (pasti berbeda)
     onlineGridSlot = hash % 8;
     sim.assignOnlineGridSlot(hud.selectedDriverId, onlineGridSlot);
     sceneManager.startCinematicIntro(10, () => setCameraByPreset('chase'));
-    onlineBtn.textContent = 'Lobby';
     netBadge.textContent = `Room ${roomCode} (1 Online)`;
     netBadge.classList.add('gamepad-on');
     mp.startHttpRaceSync(
@@ -422,6 +423,7 @@ const onlineLobby = new OnlineLobby(onlineLobbyOverlay, inviteToast, mp, {
   onLeaveRace: leaveLiveRace,
   onNameChange: (name) => applyLocalPlayerName(name),
   getCurrentCircuit: () => (circuitSelect.value as CircuitId) || 'monza',
+  getDefaultLaps: () => sim.totalLaps,
 });
 
 onlineBtn.addEventListener('click', () => {
@@ -442,6 +444,19 @@ const menuCircuitSelect = document.getElementById('menuCircuitSelect') as HTMLSe
 const singlePlayerBtn = document.getElementById('singlePlayerBtn');
 const multiplayerBtn = document.getElementById('multiplayerBtn');
 const multiplayerLiveStats = document.getElementById('multiplayerLiveStats');
+const menuLapSelect = document.getElementById('menuLapSelect') as HTMLSelectElement | null;
+
+// Jumlah lap Single Player (default 5, diingat di browser); balapan online memakai pilihan host
+sim.setTotalLaps(savedTotalLaps());
+if (menuLapSelect) {
+  menuLapSelect.innerHTML = LAP_OPTIONS.map((n) => `<option value="${n}">${n}</option>`).join('');
+  menuLapSelect.value = String(sim.totalLaps);
+  menuLapSelect.addEventListener('change', () => {
+    const laps = sim.setTotalLaps(Number(menuLapSelect.value));
+    localStorage.setItem(LAPS_STORAGE_KEY, String(laps));
+    hud.render();
+  });
+}
 const hasUrlRoom = new URLSearchParams(window.location.search).has('room');
 
 if (startMenuOverlay) {
@@ -501,9 +516,7 @@ multiplayerBtn?.addEventListener('click', () => {
   void onlineLobby.open();
 });
 
-document.querySelectorAll<HTMLButtonElement>('.cam-btn').forEach((btn) => {
-  btn.addEventListener('click', () => setCameraByPreset(btn.dataset.cam as CameraPreset));
-});
+cameraSelect.addEventListener('change', () => setCameraByPreset(cameraSelect.value as CameraPreset));
 
 document.getElementById('zoomInBtn')!.addEventListener('click', () => {
   zoomLabel.textContent = `${sceneManager.adjustZoom(-0.12)}%`;
@@ -524,6 +537,14 @@ document.getElementById('saveBtn')!.addEventListener('click', () => {
 });
 
 document.getElementById('loadBtn')!.addEventListener('click', () => {
+  if (mp.isInRace()) {
+    hud.showRadio({
+      speaker: 'System · Load',
+      lap: sim.getLeaderLap(),
+      text: 'Simpanan tidak bisa dimuat saat balapan online.',
+    });
+    return;
+  }
   const raw = localStorage.getItem(SAVE_STORAGE_KEY);
   if (!raw || !sim.deserialize(raw)) {
     hud.showRadio({
@@ -556,11 +577,11 @@ document.getElementById('timeBtn')!.addEventListener('click', (e) => {
   (e.currentTarget as HTMLButtonElement).textContent = TIME_LABEL[tod];
 });
 
-const langBtns = document.querySelectorAll<HTMLButtonElement>('.lang-btn');
-const renderLangBtns = () => langBtns.forEach((b) => (b.textContent = getLang() === 'id' ? 'EN' : 'ID'));
+const langBtns = document.querySelectorAll<HTMLButtonElement>('.lang-opt');
+const renderLangBtns = () => langBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === getLang())));
 langBtns.forEach((b) =>
   b.addEventListener('click', () => {
-    setLang(getLang() === 'id' ? 'en' : 'id');
+    setLang(b.dataset.lang === 'en' ? 'en' : 'id');
     renderLangBtns();
     hud.render();
   })
@@ -577,6 +598,13 @@ rainBtn.addEventListener('click', () => {
 scBtn.addEventListener('click', () => {
   const on = sim.toggleSafetyCar();
   scBtn.classList.toggle('warn-on', on);
+  hud.showRadio({
+    speaker: 'Race Control',
+    lap: sim.getLeaderLap(),
+    text: on
+      ? 'Safety Car masuk trek. Semua mobil melambat sampai tombol Safety Car ditekan lagi.'
+      : 'Safety Car keluar. Balapan kembali ke kecepatan penuh.',
+  });
   hud.render();
 });
 
@@ -599,7 +627,11 @@ function setManualDrive(on: boolean): void {
   manualBtn.classList.toggle('manual-on', on);
 }
 manualBtn.addEventListener('click', () => {
-  autoPitManualOff = false;
+  // Sedang menuju pit: mengambil alih kemudi berarti membatalkan pit (pit wajib & mobil di pit lane tetap otomatis)
+  if (autoPitManualOff) {
+    toggleSelectedPit();
+    return;
+  }
   setManualDrive(!sim.manualDriveEnabled);
 });
 
@@ -657,10 +689,7 @@ document.getElementById('touchErsBtn')!.addEventListener('click', () => {
   sim.setDriverErs(d.id, ERS_ORDER[next]);
   hud.render();
 });
-document.getElementById('touchBoxBtn')!.addEventListener('click', () => {
-  sim.toggleBoxRequest(hud.selectedDriverId);
-  hud.render();
-});
+document.getElementById('touchBoxBtn')!.addEventListener('click', toggleSelectedPit);
 
 // Keyboard & Hold-Button Manual Drive (W/S/A/D & Arrow Keys)
 function bindHoldButton(id: string, key: 'touchLeft' | 'touchRight' | 'touchGas' | 'touchBrake'): void {

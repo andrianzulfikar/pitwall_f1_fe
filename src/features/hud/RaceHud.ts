@@ -6,6 +6,7 @@ import {
   RadioMessage,
   TyreCompound,
 } from '../../engine/RaceSimulation';
+import { t } from '../../core/i18n';
 
 const TYRE_BADGE_CLASS: Record<TyreCompound, string> = {
   S: 'tyre-s',
@@ -103,7 +104,6 @@ export class RaceHud {
   public render(): void {
     const standings = this.sim.getStandings();
     const leader = standings[0];
-    this.lapBadge.textContent = `LAP ${this.sim.getLeaderLap()} / ${this.sim.totalLaps}`;
     const weatherLabel = this.sim.rainActive ? 'Rain' : this.sim.waterPct > 15 ? 'Damp' : 'Clear';
     const scLabel = this.sim.safetyCarActive ? ' · SC' : '';
     this.weatherTrack.innerHTML = `<strong>${weatherLabel}${scLabel}</strong> · ${this.sim.trackTempC.toFixed(1)}°C · Water ${Math.round(this.sim.waterPct)}%`;
@@ -125,6 +125,9 @@ export class RaceHud {
     if (!playerDrivers.some((d) => d.id === this.selectedDriverId) && playerDrivers[0]) {
       this.selectedDriverId = playerDrivers[0].id;
     }
+    // Lap mobil pemain sendiri, bukan lap pemimpin balapan
+    const ownLap = this.sim.drivers.find((d) => d.id === this.selectedDriverId)?.lap ?? 1;
+    this.lapBadge.textContent = `LAP ${Math.min(this.sim.totalLaps, ownLap)} / ${this.sim.totalLaps}`;
     this.teamCardsRoot.innerHTML = playerDrivers.map((d) => this.renderDriverCard(d)).join('');
     this.renderRacePhaseOverlays(standings);
     this.renderRearMirror();
@@ -156,7 +159,7 @@ export class RaceHud {
       this.mirrorTrack.textContent = 'Clear behind (>120m)';
       this.mirrorTrack.classList.remove('danger');
     } else {
-      const side = closest.laneOffset < me.laneOffset - 0.6 ? 'Kiri' : closest.laneOffset > me.laneOffset + 0.6 ? 'Kanan' : 'Tengah';
+      const side = t(closest.laneOffset < me.laneOffset - 0.6 ? 'Kiri' : closest.laneOffset > me.laneOffset + 0.6 ? 'Kanan' : 'Tengah');
       this.mirrorTrack.textContent = `${closest.code} · ${Math.round(closestDist)}m (${side})`;
       this.mirrorTrack.classList.toggle('danger', closestDist < 18);
     }
@@ -195,8 +198,16 @@ export class RaceHud {
   private renderDriverCard(d: DriverState): string {
     const pos = this.sim.getStandings().findIndex((x) => x.id === d.id) + 1;
     const tempStatus = d.tyreTemp > 104 ? 'HOT' : d.tyreTemp < 76 ? 'COLD' : 'IDEAL';
+    // "Box" = istilah radio F1 untuk pit stop; di UI ditulis "Masuk Pit" supaya jelas
+    const mustPit = RaceSimulation.mustPit(d);
     const boxLabel =
-      d.pitState !== 'track' ? 'IN PIT' : d.boxRequested ? 'CANCEL BOX' : `BOX (${d.nextTyre})`;
+      d.pitState !== 'track'
+        ? t('DI PIT')
+        : d.boxRequested
+          ? mustPit
+            ? t('PIT WAJIB')
+            : t('BATAL PIT')
+          : t('MASUK PIT ({tyre})', { tyre: d.nextTyre });
 
     return `<div class="driver-card ${d.id === this.selectedDriverId ? 'selected-card' : ''}">
       <div class="dc-head">
@@ -242,7 +253,7 @@ export class RaceHud {
               `<button class="hud-btn ${d.nextTyre === t ? 'active-amber' : ''}" data-action="tyre" data-driver-id="${d.id}" data-val="${t}">${t}</button>`
           )
           .join('')}
-        <button class="hud-btn box-btn ${d.boxRequested ? 'boxing' : ''}" data-action="box" data-driver-id="${d.id}">${boxLabel}</button>
+        <button class="hud-btn box-btn ${d.boxRequested ? 'boxing' : ''}" data-action="box" data-driver-id="${d.id}" ${d.boxRequested && mustPit ? 'disabled' : ''}>${boxLabel}</button>
       </div>
     </div>`;
   }

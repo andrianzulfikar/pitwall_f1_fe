@@ -1,5 +1,6 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
+import { cleanPlayerName } from '../src/core/config';
 import { RaceSimulation } from '../src/engine/RaceSimulation';
 
 test('RaceSimulation menginisialisasi 20 pembalap dan 2 pemain tim', () => {
@@ -319,4 +320,278 @@ test('Online: tabrakan lokal tidak mengubah mobil pemain lain & tombol percepat 
   sim.step(0.05);
   const moved = (b.trackT - t0) * sim.circuitLengthMeters;
   assert.ok(moved < (150 / 3.6) * 0.05 * 2, `waktu tidak dipercepat (${moved} m)`);
+});
+
+test('Pit wajib: mobil pemain rusak berat otomatis diarahkan masuk pit & tidak bisa dibatalkan', () => {
+  const { sim, d } = manualSim(0, 150);
+  d.detachedWheel = 'fl';
+  sim.step(0.05);
+  assert.equal(d.boxRequested, true, 'roda lepas harus memicu pit otomatis tanpa klik');
+  sim.toggleBoxRequest(d.id);
+  assert.equal(d.boxRequested, true, 'pit wajib tidak bisa dibatalkan');
+  const ok = manualSim(0, 150).d;
+  ok.bodyDamage = 0.2;
+  assert.equal(RaceSimulation.mustPit(ok), false);
+  ok.bodyDamage = 0.65;
+  assert.equal(RaceSimulation.integrityPct(ok), 55);
+  assert.equal(RaceSimulation.mustPit(ok), true);
+});
+
+test('Jumlah lap: default 5 dan dibatasi 1..30', () => {
+  const sim = new RaceSimulation();
+  assert.equal(sim.totalLaps, 5);
+  assert.equal(sim.setTotalLaps(10), 10);
+  assert.equal(sim.setTotalLaps(0), 1);
+  assert.equal(sim.setTotalLaps(999), 30);
+  assert.equal(sim.setTotalLaps(Number.NaN), 5);
+});
+
+test('Jembatan: pagar menahan mobil di atas jembatan (tidak keluar trek)', () => {
+  const { sim, d } = manualSim(0, 200);
+  sim.setTrackElevation(new Array(200).fill(8));
+  d.lateralVelocity = 15;
+  for (let i = 0; i < 60; i++) sim.step(0.05);
+  assert.ok(d.laneOffset <= sim.trackHalfWidth + 0.21, `harus tertahan pagar (laneOffset ${d.laneOffset})`);
+  assert.equal(d.fallDrop, 0, 'tidak boleh jatuh dari jembatan berpagar');
+  assert.ok(d.bodyDamage > 0, 'benturan pagar menggores bodi');
+});
+
+test('Tanjakan tanpa pagar: mobil yang keluar tepi jatuh ke tanah lalu dievakuasi ke tepi trek', () => {
+  const { sim, d } = manualSim(0, 120);
+  sim.setTrackElevation(new Array(200).fill(1.5));
+  d.laneOffset = sim.trackHalfWidth + 2;
+  sim.step(0.05);
+  assert.ok(d.fallDrop > 0, 'harus mulai jatuh');
+  let maxDrop = 0;
+  for (let i = 0; i < 80; i++) {
+    sim.step(0.05);
+    maxDrop = Math.max(maxDrop, d.fallDrop);
+  }
+  assert.ok(Math.abs(maxDrop - 1.3) < 0.01, `turun sampai tanah (drop ${maxDrop})`);
+  assert.equal(d.fallDrop, 0, 'setelah evakuasi kembali di permukaan trek');
+  assert.ok(Math.abs(d.laneOffset) <= sim.trackHalfWidth, `kembali di aspal (laneOffset ${d.laneOffset})`);
+  assert.ok(Math.abs(d.bodyDamage - 1.3 * 0.15) < 1e-6, `kerusakan sebanding tinggi jatuh (${d.bodyDamage})`);
+});
+
+test('Kru pit: urutan F1 jack naik → ban lama keluar → ban baru masuk → gunner selesai → jack turun', async () => {
+  const { pitCrewFrame, pitStopPhase } = await import('../src/engine/PitCrew');
+  const { PIT_STOP_DURATION_SEC } = await import('../src/engine/RaceSimulation');
+  assert.equal(pitStopPhase(PIT_STOP_DURATION_SEC), 0);
+  assert.equal(pitStopPhase(-1), 1, 'mobil ditahan = fase tetap di akhir');
+  const at = (p: number) => pitCrewFrame(p);
+  assert.equal(at(0.1).lift, 1, 'mobil terangkat sebelum ban dilepas');
+  assert.equal(at(0.1).wheelOnCar, true);
+  assert.equal(at(0.3).wheelOnCar, false, 'ban lepas di tengah servis');
+  assert.ok(at(0.3).oldTyreOut > 0 && at(0.3).newTyreIn === 0, 'ban lama keluar dulu, ban baru belum masuk');
+  assert.equal(at(0.6).wheelOnCar, true, 'ban baru terpasang');
+  assert.equal(at(0.6).cornerDone, false, 'mur masih dikencangkan');
+  assert.equal(at(0.8).cornerDone, true);
+  assert.equal(at(0.8).lift, 1, 'jack baru turun setelah semua roda selesai');
+  assert.equal(at(0.95).lift, 0);
+  assert.ok(at(1).frontJackClear === 1, 'jack depan menyingkir agar mobil bisa keluar');
+});
+
+test('i18n audit: teks Indonesia di index.html & setiap t() punya terjemahan Inggris (tanpa "GAS")', async () => {
+  const { readFileSync, readdirSync, statSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { EN_KEYS, setLang, t } = await import('../src/core/i18n');
+  const keys = new Set(EN_KEYS);
+  const indonesian =
+    /\b(dan|untuk|yang|di|ke|belum|tidak|sudah|masuk|ganti|pilih|simpan|muat|menunggu|gabung|kode|pemain|balapan|sirkuit|mobil|tim|aktif|keluar|tutup|nama|buat|tolak|terima|lepas|ban|rusak|otomatis|layar|putar|gigi|naik|turun|kiri|kanan|tengah|siang|sore|malam|hujan|kecepatan|jumlah|lainnya|kemudi|tampilan|kondisi|trek|anda|rem|gas)\b/i;
+  const decode = (s: string) => s.replace(/&amp;/g, '&').trim();
+  const html = readFileSync('index.html', 'utf8').replace(/<head>[\s\S]*?<\/head>/, '').replace(/<script[\s\S]*?<\/script>/g, '');
+  const visible = [
+    ...[...html.matchAll(/>([^<>]+)</g)].map((m) => decode(m[1])),
+    ...[...html.matchAll(/(?:title|aria-label|placeholder)="([^"]+)"/g)].map((m) => decode(m[1])),
+  ].filter(Boolean);
+  const missing = visible.filter((s) => !keys.has(s) && indonesian.test(s));
+  assert.deepEqual(missing, [], 'teks Indonesia di index.html tanpa terjemahan');
+
+  const files: string[] = [];
+  const walk = (dir: string) =>
+    readdirSync(dir).forEach((f) => (statSync(join(dir, f)).isDirectory() ? walk(join(dir, f)) : f.endsWith('.ts') && files.push(join(dir, f))));
+  walk('src');
+  const tKeys = files.flatMap((f) => [...readFileSync(f, 'utf8').replace(/^\s*(\*|\/\/).*$/gm, '').matchAll(/\bt\(\s*'((?:[^'\\]|\\.)*)'/g)].map((m) => m[1]));
+  assert.ok(tKeys.length > 20, 'harus menemukan pemanggilan t()');
+  assert.deepEqual(tKeys.filter((k) => !keys.has(k)), [], 't() memakai kunci yang tidak ada di kamus EN');
+
+  setLang('en');
+  assert.equal(t('GAS'), 'THROTTLE');
+  for (const k of EN_KEYS) assert.ok(!/\bGAS\b/.test(t(k)), `teks Inggris tidak boleh memakai "GAS": ${t(k)}`);
+  setLang('id');
+});
+
+test('Lap: melewati garis setelah start = masih lap 1; satu putaran penuh = lap 2; finis setelah totalLaps putaran', () => {
+  const sim = new RaceSimulation();
+  sim.racePhase = 'racing';
+  sim.setTotalLaps(2);
+  const d = sim.drivers[0];
+  sim.drivers = [d];
+  sim.manualDriveEnabled = false;
+  const run = (until: number) => {
+    for (let i = 0; i < 20000 && d.totalProgress < until && sim.racePhase === 'racing'; i++) sim.step(0.05);
+  };
+  run(0.3);
+  assert.equal(d.lap, 1, 'garis start pertama bukan akhir lap');
+  run(1.05);
+  assert.equal(d.lap, 2);
+  assert.equal(sim.racePhase, 'racing');
+  run(2.05);
+  assert.equal(sim.racePhase, 'finished');
+  assert.ok(d.totalProgress >= 1.99, `finis setelah 2 putaran penuh (${d.totalProgress})`);
+});
+
+test('Pit dari diam: tanpa kemudi manual mobil jalan sendiri dari rumput ke pit, lap hanya naik 1', () => {
+  const sim = new RaceSimulation();
+  sim.racePhase = 'racing';
+  const d = sim.drivers[0];
+  sim.drivers = [d];
+  sim.manualDriveEnabled = false;
+  d.trackT = 0.4;
+  d.totalProgress = 0.4;
+  d.laneOffset = sim.trackHalfWidth + 5;
+  d.headingOffset = 0.3;
+  sim.toggleBoxRequest(d.id);
+  for (let i = 0; i < 100; i++) sim.step(0.05);
+  assert.ok(d.speedKmh > 50, 'mobil berjalan tanpa gas');
+  assert.ok(Math.abs(d.laneOffset) < sim.trackHalfWidth, `kembali ke aspal (${d.laneOffset})`);
+  assert.ok(Math.abs(d.headingOffset) < 0.01, 'hidung lurus');
+  for (let i = 0; i < 4000 && d.pitState === 'track'; i++) sim.step(0.05);
+  assert.equal(d.pitState, 'pit_in');
+  assert.equal(d.lap, 1);
+  for (let i = 0; i < 4000 && d.pitState !== 'track'; i++) sim.step(0.05);
+  assert.equal(d.pitState, 'track');
+  assert.equal(d.lap, 2);
+});
+
+test('Pit per tim: di semua sirkuit tiap tim punya teluk sendiri di luar jalan pit, jalur masuk/keluar tidak menembus gedung tetangga', async () => {
+  const THREE = await import('three');
+  const { buildPitCurve, buildPitLayout, pitCarPosition } = await import('../src/engine/PitBays');
+  const { CIRCUITS } = await import('../src/engine/circuits');
+  for (const data of Object.values(CIRCUITS)) {
+    // Skala pit maks 3,2 (sama dengan CircuitBuilder; semua sirkuit mencapai batas ini)
+    const { curve, straightStart, straightEnd } = buildPitCurve(data, 3.2);
+    const layout = buildPitLayout(curve, straightStart, straightEnd, data.pitWidth, 10);
+    const p = new THREE.Vector3();
+    layout.bays.forEach((bay, team) => {
+      assert.ok(Math.abs(curve.getPointAt(bay.boxT).z - layout.laneZ) < 0.3, `${data.id} jalan pit lurus di depan gedung ${team}`);
+      pitCarPosition(curve, layout, team, bay.boxT, p);
+      assert.ok(Math.abs(p.x - bay.x) < 1, `${data.id} tim ${team} berhenti di teluknya`);
+      assert.ok(p.z - 1.2 > layout.laneZ + data.pitWidth / 2 + 3, `${data.id} tim ${team} di luar jalan pit`);
+      assert.ok(bay.boxT + 16 / layout.lengthM < 0.8, `${data.id} tim ${team} sudah kembali ke jalan pit sebelum pintu keluar`);
+      // Kru tetangga di sisi jalan: paling luar 3,35 m dari tengah teluk, pada x ±3,3 m dari teluknya (jarak antar teluk 20 m)
+      for (let dx = -20; dx <= 20; dx += 0.5) {
+        pitCarPosition(curve, layout, team, bay.boxT + dx / layout.lengthM, p);
+        const nearNeighbour = Math.abs(dx) + 2.85 > 20 - 3.3;
+        if (nearNeighbour) assert.ok(p.z + 1.2 < layout.laneZ + layout.bayOffsetM - 3.35, `${data.id} tim ${team} dx ${dx} z ${p.z}`);
+      }
+    });
+  }
+});
+
+function pitSim(): RaceSimulation {
+  const sim = new RaceSimulation();
+  sim.racePhase = 'racing';
+  sim.manualDriveEnabled = false;
+  sim.pitEntryT = 0.1;
+  sim.pitExitT = 0.17;
+  sim.pitLaneLengthMeters = 340;
+  sim.pitBoxTs = Array.from({ length: 10 }, (_, i) => 0.3 + i * 0.04);
+  sim.pitQueueT = 0.021;
+  return sim;
+}
+
+test('Pit per tim: dua tim diservis bersamaan di teluk masing-masing', () => {
+  const sim = pitSim();
+  const a = sim.drivers.find((d) => d.teamIndex === 0)!;
+  const b = sim.drivers.find((d) => d.teamIndex === 6)!;
+  sim.drivers = [a, b];
+  // Berjarak sama dari teluk masing-masing, jadi tiba bersamaan
+  a.pitState = b.pitState = 'pit_in';
+  a.pitT = 0;
+  b.pitT = sim.pitBoxTs[6] - sim.pitBoxTs[0];
+  let together = false;
+  for (let i = 0; i < 1200; i++) {
+    sim.step(0.05);
+    if (a.pitState === 'pit_box') assert.equal(a.pitT, sim.pitBoxTs[0]);
+    if (b.pitState === 'pit_box') assert.equal(b.pitT, sim.pitBoxTs[6]);
+    together ||= a.pitState === 'pit_box' && b.pitState === 'pit_box';
+  }
+  assert.ok(together, 'servis berjalan bersamaan, tidak saling menunggu');
+  assert.equal(a.pitState, 'track');
+  assert.equal(b.pitState, 'track');
+});
+
+test('Pit per tim: rekan setim antre di belakang teluk, lalu ikut diservis', () => {
+  const sim = pitSim();
+  const [a, b] = sim.drivers.filter((d) => d.teamIndex === 0);
+  sim.drivers = [a, b];
+  a.pitState = b.pitState = 'pit_in';
+  a.pitT = 0.1;
+  b.pitT = 0.05;
+  let served = false;
+  for (let i = 0; i < 1200; i++) {
+    sim.step(0.05);
+    assert.ok(!(a.pitState === 'pit_box' && b.pitState === 'pit_box'), 'satu teluk hanya untuk satu mobil');
+    if (a.pitState === 'pit_box') assert.ok(b.pitT <= sim.pitBoxTs[0] - sim.pitQueueT + 1e-9, 'menunggu di belakang');
+    served ||= b.pitState === 'pit_box';
+  }
+  assert.ok(served, 'mobil kedua ikut diservis');
+  assert.equal(b.pitState, 'track');
+});
+
+test('Online: pitT dikirim baku, titik servis pemain lain jatuh tepat di teluk tim di layar ini', () => {
+  const sim = pitSim();
+  const me = sim.drivers.find((d) => d.teamIndex === 0)!;
+  const peer = sim.drivers.find((d) => d.teamIndex === 4)!;
+  me.pitT = sim.pitBoxTs[0];
+  assert.ok(Math.abs(sim.toSharedPitT(me) - 0.52) < 1e-9);
+  assert.ok(Math.abs(sim.fromSharedPitT(peer, sim.toSharedPitT(me)) - sim.pitBoxTs[4]) < 1e-9);
+  for (const t of [0, 0.2, 0.9, 1]) {
+    me.pitT = t;
+    assert.ok(Math.abs(sim.fromSharedPitT(me, sim.toSharedPitT(me)) - t) < 1e-9);
+  }
+});
+
+test('Monaco: lintasan dasar 0,75 m tidak dianggap jalan tinggi (mobil keluar kerb tidak jatuh)', () => {
+  const { sim, d } = manualSim(0, 120);
+  sim.setTrackElevation(new Array(200).fill(0.75));
+  d.laneOffset = sim.trackHalfWidth + 3;
+  for (let i = 0; i < 20; i++) sim.step(0.05);
+  assert.equal(d.fallDrop, 0);
+  assert.equal(d.bodyDamage, 0);
+  assert.ok(d.speedKmh > 0);
+});
+
+test('Muat simpanan: jumlah lap ikut dipulihkan, mobil tetap bisa jalan', () => {
+  const saved = new RaceSimulation();
+  saved.setTotalLaps(10);
+  for (const d of saved.drivers) d.lap = 8;
+  const sim = new RaceSimulation();
+  assert.ok(sim.deserialize(saved.serialize()));
+  assert.equal(sim.totalLaps, 10);
+  sim.racePhase = 'racing';
+  sim.manualDriveEnabled = false;
+  const before = sim.drivers[5].totalProgress;
+  for (let i = 0; i < 40; i++) sim.step(0.05);
+  assert.ok(sim.drivers[5].totalProgress > before);
+  // Simpanan lama 53 lap: dibatasi 30, tidak macet
+  const old = new RaceSimulation();
+  old.totalLaps = 53;
+  old.drivers[5].lap = 45;
+  assert.ok(sim.deserialize(old.serialize()));
+  assert.ok(sim.drivers[5].lap <= sim.totalLaps);
+  // Mobil yang sudah finis tidak boleh balapan lagi setelah dimuat
+  const done = new RaceSimulation();
+  done.setTotalLaps(5);
+  done.drivers[2].lap = 6;
+  assert.ok(sim.deserialize(done.serialize()));
+  assert.equal(sim.drivers[2].lap, 6);
+});
+
+test('Nama pemain online tidak bisa membawa HTML ke HUD', () => {
+  assert.equal(cleanPlayerName('<img src=x onerror="a()">'), 'img src=x onerror=a()');
+  assert.equal(cleanPlayerName('  Kay Racer-1 '), 'Kay Racer-1');
+  assert.equal(cleanPlayerName(undefined), '');
+  assert.equal(cleanPlayerName('A'.repeat(40)).length, 24);
 });
