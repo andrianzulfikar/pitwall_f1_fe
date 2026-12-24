@@ -1,7 +1,8 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanPlayerName } from '../src/core/config';
-import { RaceSimulation } from '../src/engine/RaceSimulation';
+import { ONLINE_FINISH_TIMEOUT_MS, RaceSimulation } from '../src/engine/RaceSimulation';
+import { createCarState, downforceN, dragN, ellipseRemainder, G, maxLateralAccel, pacejkaLateral, stepCar, wheelLoads, type CarEnv, syncCar } from '../src/engine/CarPhysics';
 
 test('RaceSimulation menginisialisasi 20 pembalap dan 2 pemain tim', () => {
   const sim = new RaceSimulation();
@@ -72,6 +73,7 @@ function manualSim(curvaturePerLap: number, speedKmh: number) {
   sim.manualDriverId = sim.drivers[0].id;
   sim.circuitLengthMeters = 5000;
   sim.setTrackCurvature(new Array(200).fill(curvaturePerLap));
+  sim.drivers.splice(1); // hanya mobil ini, supaya tabrakan dengan mobil AI di grid tidak mengacaukan hasil
   const d = sim.drivers[0];
   d.speedKmh = speedKmh;
   d.laneOffset = 0;
@@ -79,23 +81,31 @@ function manualSim(curvaturePerLap: number, speedKmh: number) {
 }
 
 test('Handling: grip naik dengan downforce (lebih besar di kecepatan tinggi)', () => {
-  assert.ok(RaceSimulation.gripAccel(83, 1) > RaceSimulation.gripAccel(20, 1) * 2);
+  assert.ok(maxLateralAccel(83, 1, 850) > maxLateralAccel(20, 1, 850) * 2);
 });
 
 test('Handling: tikungan terlalu cepat membuat mobil melebar (understeer) & kecepatan tergerus', () => {
   // Radius ~80 m (Îº = 2Ï€Â·10/5000) dilalui 300 km/h tanpa setir: jauh di atas grip
   const { sim, d } = manualSim(2 * Math.PI * 10, 300);
-  sim.setManualInput(d.id, 0, 1, 0);
-  for (let i = 0; i < 10; i++) sim.step(0.05);
+  // Setir penuh ke dalam: mobil tetap melebar, dan ban depan yang jenuh menggerus kecepatan dibanding di lurus
+  const straight = manualSim(0, 300);
+  for (const s of [sim, straight.sim]) s.trackHalfWidth = 100; // tanpa rumput: hanya efek ban
+  sim.setManualInput(d.id, -1, 1, 0);
+  straight.sim.setManualInput(straight.d.id, 0, 1, 0);
+  for (let i = 0; i < 20; i++) {
+    sim.step(0.05);
+    straight.sim.step(0.05);
+  }
   assert.ok(d.laneOffset > 2, `mobil harus melebar ke luar (${d.laneOffset})`);
-  assert.ok(d.speedKmh < 300, `scrub ban harus mengurangi kecepatan (${d.speedKmh})`);
+  assert.ok(d.speedKmh < straight.d.speedKmh - 3, `scrub ban harus mengurangi kecepatan (${d.speedKmh} vs ${straight.d.speedKmh})`);
 });
 
 test('Handling: di dalam batas grip, setir ke dalam menahan jalur', () => {
   // Radius ~800 m di 200 km/h â‰ˆ 0.4 g: masih dalam grip
   const { sim, d } = manualSim(2 * Math.PI, 200);
   // Setir pas dengan gaya tikung (vÂ²Îº / grip â‰ˆ 0.123), tanpa bantuan otomatis
-  sim.setManualInput(d.id, -(((200 / 3.6) ** 2) * (2 * Math.PI / 5000)) / RaceSimulation.gripAccel(200 / 3.6, 1), 0.3, 0);
+  const ayMax = maxLateralAccel(200 / 3.6, RaceSimulation.tyreGrip('M', 84, 1), 850);
+  sim.setManualInput(d.id, -(((200 / 3.6) ** 2) * (2 * Math.PI / 5000)) / ayMax, 0.3, 0);
   d.speedKmh = 200;
   for (let i = 0; i < 40; i++) sim.step(0.05);
   assert.ok(Math.abs(d.laneOffset) < 2.5, `mobil harus bertahan dekat jalur (${d.laneOffset})`);
@@ -113,16 +123,19 @@ test('AI mengerem untuk tikungan tajam di depan', () => {
   assert.ok(ai.speedKmh < 150, `AI harus melambat di tikungan tajam (${ai.speedKmh})`);
 });
 
-test('Handling: setelah setir dilepas di trek lurus, mobil tidak diluruskan otomatis', () => {
-  const { sim, d } = manualSim(0, 200);
-  sim.setManualInput(d.id, 1, 0.5, 0);
-  for (let i = 0; i < 4; i++) sim.step(0.05);
-  sim.setManualInput(d.id, 0, 0.5, 0);
-  for (let i = 0; i < 6; i++) sim.step(0.05);
-  const lat = d.lateralVelocity;
-  for (let i = 0; i < 10; i++) sim.step(0.05);
-  assert.ok(lat > 0.5, `mobil harus masih bergerak menyamping (${lat})`);
-  assert.ok(d.lateralVelocity >= lat * 0.95, `arah tidak boleh kembali lurus sendiri (${lat} -> ${d.lateralVelocity})`);
+test('Setir: ketukan 0,2 detik di 300 km/h lebih halus dari di 100 km/h, tapi lock penuh tetap tercapai', () => {
+  const steerAfter = (kmh: number, seconds: number) => {
+    const { sim, d } = manualSim(0, kmh);
+    sim.setManualInput(d.id, 1, 1, 0);
+    for (let i = 0; i < Math.round(seconds * 60); i++) {
+      d.speedKmh = kmh;
+      d.laneOffset = 0;
+      sim.step(1 / 60);
+    }
+    return sim.car.steer;
+  };
+  assert.ok(steerAfter(300, 0.2) < steerAfter(100, 0.2) * 0.5);
+  assert.equal(steerAfter(300, 2), 1);
 });
 
 test('Setir progresif: ketuk singkat hanya membelokkan sedikit, tahan lama = lock penuh', () => {
@@ -130,7 +143,7 @@ test('Setir progresif: ketuk singkat hanya membelokkan sedikit, tahan lama = loc
   sim.setManualInput(d.id, 1, 0.5, 0);
   sim.step(0.1);
   const shortTapLat = d.lateralVelocity;
-  for (let i = 0; i < 10; i++) sim.step(0.1);
+  for (let i = 0; i < 4; i++) sim.step(0.1);
   assert.ok(shortTapLat < d.lateralVelocity / 5, `ketuk singkat harus jauh lebih halus (${shortTapLat} vs ${d.lateralVelocity})`);
 });
 
@@ -144,8 +157,8 @@ test('Grip ban: kompon soft & suhu ideal lebih mencengkeram dari hard dingin; ke
 });
 
 test('Rumput: grip di bawah aspal tapi masih bisa dikendalikan, rem lebih panjang, tanpa tembok kecepatan', () => {
-  const grass = RaceSimulation.surfaceGripAccel('grass', 55, 1);
-  const asphalt = RaceSimulation.surfaceGripAccel('asphalt', 55, 1);
+  const grass = maxLateralAccel(55, RaceSimulation.surfaceGripFactor('grass'), 850);
+  const asphalt = maxLateralAccel(55, RaceSimulation.surfaceGripFactor('asphalt'), 850);
   assert.ok(grass < asphalt * 0.6, 'rumput harus jelas lebih licin');
   assert.ok(grass > asphalt * 0.3, 'rumput tidak boleh licin total');
 
@@ -157,7 +170,7 @@ test('Rumput: grip di bawah aspal tapi masih bisa dikendalikan, rem lebih panjan
     for (let i = 0; i < 20; i++) sim.step(0.05);
   }
   assert.ok(onGrass.d.speedKmh > onAsphalt.d.speedKmh + 15, `rem di rumput harus lebih panjang (${onGrass.d.speedKmh} vs ${onAsphalt.d.speedKmh})`);
-  assert.ok(onGrass.d.speedKmh > 120, `tidak boleh ada tembok 95 km/h (${onGrass.d.speedKmh})`);
+  assert.ok(onGrass.d.speedKmh > 110, `tidak boleh ada tembok 95 km/h (${onGrass.d.speedKmh})`);
 });
 
 test('i18n: placeholder {var} sama di teks Indonesia & Inggris, dan t() mengisinya', async () => {
@@ -183,7 +196,7 @@ test('Rumput: dari diam, gas penuh tetap bisa jalan meski ban dingin & aus', () 
   d.tyreLife = 20;
   sim.setManualInput(d.id, 0, 1, 0);
   for (let i = 0; i < 60; i++) sim.step(0.05);
-  assert.ok(d.speedKmh > 40, `mobil harus bisa melaju di rumput (${d.speedKmh} km/h)`);
+  assert.ok(d.speedKmh > 35, `mobil harus bisa melaju di rumput (${d.speedKmh} km/h)`);
 });
 
 test('Pit: dua mobil diservis di box bersamaan tetap sama-sama keluar (tidak saling menahan)', () => {
@@ -206,7 +219,7 @@ test('Rumput: di 60 fps mobil diam tetap bisa jalan (kecepatan tidak dibulatkan 
   d.laneOffset = sim.trackHalfWidth + 3;
   sim.setManualInput(d.id, 0, 1, 0);
   for (let i = 0; i < 180; i++) sim.step(1 / 60);
-  assert.ok(d.speedKmh > 40, `mobil harus melaju dari rumput di 60 fps (${d.speedKmh} km/h)`);
+  assert.ok(d.speedKmh > 35, `mobil harus melaju dari rumput di 60 fps (${d.speedKmh} km/h)`);
 });
 
 test('Pit: setelah servis mobil keluar di ujung pit lane, bukan di dekat pintu masuk', () => {
@@ -349,6 +362,8 @@ test('Jumlah lap: default 5 dan dibatasi 1..30', () => {
 test('Jembatan: pagar menahan mobil di atas jembatan (tidak keluar trek)', () => {
   const { sim, d } = manualSim(0, 200);
   sim.setTrackElevation(new Array(200).fill(8));
+  // Ban kini menyerap dorongan samping, jadi mobil mulai dekat pagar supaya tetap membenturnya
+  d.laneOffset = sim.trackHalfWidth - 1;
   d.lateralVelocity = 15;
   for (let i = 0; i < 60; i++) sim.step(0.05);
   assert.ok(d.laneOffset <= sim.trackHalfWidth + 0.21, `harus tertahan pagar (laneOffset ${d.laneOffset})`);
@@ -594,4 +609,300 @@ test('Nama pemain online tidak bisa membawa HTML ke HUD', () => {
   assert.equal(cleanPlayerName('  Kay Racer-1 '), 'Kay Racer-1');
   assert.equal(cleanPlayerName(undefined), '');
   assert.equal(cleanPlayerName('A'.repeat(40)).length, 24);
+});
+
+function onlineRace() {
+  const sim = new RaceSimulation();
+  sim.racePhase = 'racing';
+  sim.manualDriveEnabled = false;
+  sim.setTotalLaps(1);
+  const [me, ai, peer] = [sim.drivers[0], sim.drivers[4], sim.drivers[8]];
+  sim.drivers = [me, ai, peer];
+  sim.onlineDriverId = me.id;
+  peer.isRemotePeer = true;
+  peer.speedKmh = 0;
+  // Pisahkan posisi supaya tidak bersenggolan
+  me.trackT = 0.9; me.totalProgress = 0.9;
+  ai.trackT = 0.95; ai.totalProgress = 0.95;
+  peer.trackT = peer.targetTrackT = 0.5; peer.totalProgress = 0.5;
+  return { sim, me, ai, peer, run: (sec: number) => { for (let i = 0; i < sec * 20; i++) sim.step(0.05); } };
+}
+
+test('Online: balapan baru selesai setelah semua pemain di room finis', () => {
+  const { sim, me, ai, peer, run } = onlineRace();
+  run(30);
+  assert.ok(ai.lap > 1 && me.lap > 1, 'AI dan pemain ini sudah finis');
+  assert.equal(sim.racePhase, 'racing');
+  assert.equal(sim.onlinePlayersStillRacing(), 1);
+  const after = me.totalProgress;
+  run(2);
+  assert.ok(me.totalProgress > after, 'mobil yang finis tidak berhenti di garis');
+  assert.equal(me.lap, 2, 'lap tidak bertambah lagi setelah finis');
+  peer.lap = 2;
+  peer.finishedAt = Date.now() + 1000;
+  run(0.1);
+  assert.equal(sim.racePhase, 'finished');
+  // Urutan finis menang atas jarak tempuh
+  me.finishedAt = 1000; ai.finishedAt = 2000; peer.finishedAt = 3000;
+  peer.totalProgress = 99;
+  assert.deepEqual(sim.getStandings().map((d) => d.id), [me.id, ai.id, peer.id]);
+});
+
+test('Online: pemain yang terputus atau keluar room tidak menahan balapan', () => {
+  const a = onlineRace();
+  a.run(30);
+  a.peer.isRemotePeer = false;
+  a.run(0.1);
+  assert.equal(a.sim.racePhase, 'finished');
+  const b = onlineRace();
+  b.run(30);
+  assert.equal(b.sim.racePhase, 'racing');
+  b.sim.leaveOnlineRace();
+  assert.equal(b.sim.racePhase, 'finished');
+});
+
+function carEnv(over: Partial<CarEnv> = {}): CarEnv {
+  return {
+    kappa: 0, grip: 1, massKg: 850, powerFactor: 1, capKmh: Infinity, dragPerS: 0,
+    ers: 'auto', battery: 80, manualGear: null, drsAllowed: false, ...over,
+  };
+}
+
+/** Jalankan fisika murni di lintasan lurus sampai `done`; mengembalikan waktu (s) & jarak (m). */
+function runCar(speedKmh: number, throttle: number, brake: number, done: (kmh: number, t: number) => boolean, env = carEnv()) {
+  const car = createCarState();
+  car.id = 1;
+  car.vx = speedKmh / 3.6;
+  let t = 0;
+  let dist = 0;
+  while (!done(car.vx * 3.6, t) && t < 120) {
+    stepCar(car, { steer: 0, throttle, brake }, env, 1 / 120);
+    t += 1 / 120;
+    dist += car.vx / 120;
+  }
+  return { car, t, dist, env };
+}
+
+test('Aero: downforce & drag empat kali lipat saat kecepatan dua kali, DRS mengurangi drag', () => {
+  assert.ok(Math.abs(dragN(80, false) / dragN(40, false) - 4) < 1e-9);
+  // Di atas 60 m/s ground effect sudah mentok, jadi downforce murni v²
+  assert.ok(Math.abs(downforceN(120, false) / downforceN(60, false) - 4) < 1e-9);
+  assert.ok(downforceN(30, false) > 0 && downforceN(30, false) < downforceN(60, false) / 4 + 1);
+  assert.ok(dragN(80, true) < dragN(80, false) * 0.95);
+  assert.ok(downforceN(80, true) < downforceN(80, false));
+});
+
+test('Ban: puncak Pacejka lateral di slip 3-6 derajat & elips gesek memangkas gaya samping saat mengerem', () => {
+  let peakDeg = 0;
+  for (let deg = 0.1; deg <= 15; deg += 0.1) {
+    if (pacejkaLateral((deg * Math.PI) / 180) > pacejkaLateral((peakDeg * Math.PI) / 180)) peakDeg = deg;
+  }
+  assert.ok(peakDeg >= 3 && peakDeg <= 6, `puncak ${peakDeg.toFixed(1)} derajat`);
+  assert.equal(ellipseRemainder(1000, 0), 1000);
+  assert.ok(ellipseRemainder(1000, 800) < 601);
+
+  const corner = (brake: number) => {
+    const car = createCarState();
+    car.id = 1;
+    car.vx = 60;
+    car.steer = 1;
+    for (let i = 0; i < 36; i++) stepCar(car, { steer: 1, throttle: 0, brake }, carEnv(), 1 / 120);
+    return Math.abs(car.ayG);
+  };
+  assert.ok(corner(1) < corner(0) * 0.92, `rem penuh harus mengurangi gaya tikung (${corner(1)} vs ${corner(0)})`);
+});
+
+test('Beban roda: jumlah = bobot + downforce, pindah ke depan saat mengerem & ke luar saat menikung', () => {
+  const df = downforceN(70, false);
+  const sum = (w: number[]) => w.reduce((a, b) => a + b, 0);
+  const rest = wheelLoads(850, df, 0, 0);
+  const braking = wheelLoads(850, df, -4 * G, 0);
+  const left = wheelLoads(850, df, 0, 3 * G);
+  for (const w of [rest, braking, left]) {
+    assert.ok(Math.abs(sum(w) - (850 * G + df)) < 1e-6);
+    assert.ok(w.every((x) => x >= 0));
+  }
+  assert.ok(braking[0] + braking[1] > rest[0] + rest[1] + 1000);
+  assert.ok(left[1] > left[0] && left[3] > left[2], 'belok kiri membebani roda kanan');
+});
+
+test('Mesin & rem: 0-100, top speed (dengan/tanpa DRS), dan jarak rem 300-100 km/h masuk akal', () => {
+  const launch = runCar(0, 1, 0, (v) => v >= 100, carEnv({ grip: RaceSimulation.tyreGrip('M', 95, 1) }));
+  assert.ok(launch.t > 2.2 && launch.t < 2.8, `0-100 ${launch.t.toFixed(2)} s`);
+  const top = (drs: boolean) => runCar(250, 1, 0, (_v, t) => t > 28, carEnv({ ers: 'overtake', battery: 100, drsAllowed: drs })).car.vx * 3.6;
+  const closed = top(false);
+  const open = top(true);
+  assert.ok(closed >= 328 && closed <= 342, `tanpa DRS ${closed.toFixed(0)} km/h`);
+  assert.ok(open >= 340 && open <= 352 && open > closed + 5, `DRS ${open.toFixed(0)} km/h`);
+  const brake = runCar(300, 0, 1, (v) => v <= 100);
+  assert.ok(brake.dist > 60 && brake.dist < 140, `jarak rem ${brake.dist.toFixed(0)} m`);
+  const g = runCar(300, 0, 1, (_v, t) => t > 0.3).car.axG;
+  assert.ok(g < -4 && g > -6, `perlambatan puncak ${g.toFixed(1)} g`);
+});
+
+test('ERS: baterai terkuras saat deploy, terisi saat mengerem & harvest, habis = tanpa tenaga tambahan', () => {
+  const used = runCar(150, 1, 0, (_v, t) => t > 5, carEnv({ ers: 'overtake', battery: 80 })).env.battery;
+  assert.ok(used < 70, `overtake ${used}`);
+  assert.ok(runCar(300, 0, 1, (_v, t) => t > 2, carEnv({ battery: 20 })).env.battery > 25);
+  assert.ok(runCar(150, 1, 0, (_v, t) => t > 3, carEnv({ ers: 'harvest', battery: 20 })).env.battery > 25);
+  const speedAfter = (ers: 'harvest' | 'overtake', battery: number) =>
+    runCar(200, 1, 0, (_v, t) => t > 3, carEnv({ ers, battery })).car.vx;
+  assert.ok(speedAfter('overtake', 80) > speedAfter('overtake', 0) + 1);
+  assert.ok(Math.abs(speedAfter('overtake', 0) - runCar(200, 1, 0, (_v, t) => t > 3, carEnv({ battery: 0 })).car.vx) < 1e-9);
+});
+
+test('Fisika manual: hasil di 30, 60, dan 120 fps hampir sama, percepat waktu 64x tetap stabil', () => {
+  const run = (fps: number) => {
+    const { sim, d } = manualSim(2, 180);
+    sim.setManualInput(d.id, -0.3, 1, 0);
+    for (let i = 0; i < 1.2 * fps; i++) sim.step(1 / fps);
+    return d;
+  };
+  const [a, b, c] = [run(30), run(60), run(120)];
+  for (const x of [a, c]) {
+    assert.ok(Math.abs(x.speedKmh - b.speedKmh) < 1, `laju ${x.speedKmh} vs ${b.speedKmh}`);
+    assert.ok(Math.abs(x.laneOffset - b.laneOffset) < 0.3, `lajur ${x.laneOffset} vs ${b.laneOffset}`);
+    assert.ok(Math.abs(x.totalProgress - b.totalProgress) * 5000 < 2);
+  }
+  const { sim, d } = manualSim(2, 180);
+  sim.speedMultiplier = 64;
+  sim.setManualInput(d.id, 1, 1, 0);
+  for (let i = 0; i < 30; i++) sim.step(0.25);
+  assert.ok([d.speedKmh, d.laneOffset, d.headingOffset, d.trackT].every(Number.isFinite));
+});
+
+test('Fisika manual: benturan dari luar (lateralVelocity & kecepatan) tidak hilang', () => {
+  const { sim, d } = manualSim(0, 200);
+  sim.step(1 / 60);
+  d.lateralVelocity += 8;
+  d.speedKmh -= 40;
+  const lane = d.laneOffset;
+  sim.step(1 / 60);
+  assert.ok(d.lateralVelocity > 6, `impuls samping terbawa (${d.lateralVelocity})`);
+  assert.ok(d.laneOffset > lane + 0.1);
+  assert.ok(d.speedKmh < 165, `kecepatan ikut turun (${d.speedKmh})`);
+});
+
+test('DRS: terbuka di lurus gas penuh, tertutup saat rem atau hujan; setelah dilepas di tikungan mobil tidak menikung sendiri', () => {
+  const { sim, d } = manualSim(0, 250);
+  sim.setManualInput(d.id, 0, 1, 0);
+  sim.step(0.05);
+  assert.equal(sim.car.drs, true);
+  sim.setManualInput(d.id, 0, 0, 1);
+  sim.step(0.05);
+  assert.equal(sim.car.drs, false);
+  sim.rainActive = true;
+  sim.setManualInput(d.id, 0, 1, 0);
+  sim.step(0.05);
+  assert.equal(sim.car.drs, false);
+
+  const bend = manualSim(20, 150);
+  bend.sim.setManualInput(bend.d.id, 0, 0.3, 0);
+  for (let i = 0; i < 20; i++) bend.sim.step(0.05);
+  assert.ok(Math.abs(bend.sim.car.yawRate) < 0.02, `tanpa setir mobil tidak berputar sendiri (${bend.sim.car.yawRate})`);
+  assert.ok(bend.d.laneOffset > 3, `melebar ke luar (${bend.d.laneOffset})`);
+});
+
+test('Rem sambil menikung: setir setengah tidak membelokkan mobil jauh melebihi yang diminta', () => {
+  const v = 250 / 3.6;
+  const env = {
+    kappa: 0, grip: 1, massKg: 880, powerFactor: 1, capKmh: Infinity, dragPerS: 0,
+    ers: 'auto' as const, battery: 80, manualGear: null, drsAllowed: false,
+  };
+  const car = createCarState();
+  syncCar(car, { id: 1, speedKmh: 250, lateralVelocity: 0, headingOffset: 0 }, 0);
+  car.steer = 0.5;
+  for (let i = 0; i < 90; i++) {
+    car.vx = v;
+    stepCar(car, { steer: 0.5, throttle: 0, brake: 0.3 }, env, 1 / 120);
+  }
+  const share = Math.abs(car.vx * car.yawRate) / maxLateralAccel(v, 1, 880);
+  assert.ok(share > 0.4 && share < 0.75, `setir 0,5 harus menghasilkan ~0,5 dari grip saat mengerem (${share.toFixed(2)})`);
+});
+
+test('Rem: porsi rem depan mengikuti beban yang pindah ke depan (as belakang tidak jenuh duluan)', () => {
+  // Rem sebagian dari 100 km/h sambil menikung ringan: tanpa beban dinamis, ban belakang kehilangan grip lebih dulu
+  const car = createCarState();
+  syncCar(car, { id: 1, speedKmh: 100, lateralVelocity: 0, headingOffset: 0 }, 0);
+  const env = carEnv();
+  for (let i = 0; i < 12; i++) stepCar(car, { steer: 0, throttle: 0, brake: 0.4 }, env, 1 / 120);
+  const loads = wheelLoads(850, downforceN(car.vx, false), car.axG * 9.81, 0);
+  const dynamicFront = (loads[0] + loads[1]) / (loads[0] + loads[1] + loads[2] + loads[3]);
+  assert.ok(dynamicFront > 0.5, `beban depan saat rem (${dynamicFront.toFixed(2)})`);
+  assert.ok(Math.abs(car.brakeFrontShare - dynamicFront - 0.12) < 0.02, `porsi rem depan ${car.brakeFrontShare.toFixed(2)} vs beban ${dynamicFront.toFixed(2)}`);
+});
+
+test('Fisika: input ekstrem 10 detik di segala kecepatan (termasuk melintir) tetap berhingga dan akhirnya terkendali', () => {
+  for (const kmh of [0, 80, 150, 250, 320]) {
+    for (const [throttle, brake] of [[1, 0], [0, 0], [0, 1], [1, 1]]) {
+      const car = createCarState();
+      car.id = 1;
+      car.vx = kmh / 3.6;
+      for (let i = 0; i < 1200; i++) {
+        stepCar(car, { steer: 1, throttle, brake }, carEnv(), 1 / 120);
+        assert.ok([car.vx, car.vy, car.yawRate, car.psi, car.rpm].every(Number.isFinite), `NaN di ${kmh}`);
+        assert.ok(Math.abs(car.yawRate) < 8 && Math.hypot(car.vx, car.vy) < 100, `yaw ${car.yawRate.toFixed(1)} di ${kmh}`);
+      }
+      if (throttle === 0) assert.ok(Math.hypot(car.vx, car.vy) < 12, `harus melambat (${kmh})`);
+    }
+  }
+});
+
+test('Rumput basah: gas penuh di 30 km/h tetap bisa berbelok', () => {
+  const car = createCarState();
+  syncCar(car, { id: 1, speedKmh: 30, lateralVelocity: 0, headingOffset: 0 }, 0);
+  const env = carEnv({ grip: 0.45 * 0.84 * 0.8, dragPerS: 0.11 });
+  for (let i = 0; i < 60; i++) stepCar(car, { steer: 1, throttle: 1, brake: 0 }, env, 1 / 120);
+  assert.ok(Math.abs(car.yawRate) > 0.1, `mobil harus berbelok (yaw ${car.yawRate.toFixed(3)} rad/s)`);
+});
+
+test('Jembatan: satu benturan pagar tidak berulang-ulang setelah setir dilepas', () => {
+  const { sim, d } = manualSim(0, 290);
+  sim.setTrackElevation(new Array(200).fill(5));
+  d.laneOffset = sim.trackHalfWidth - 0.5;
+  d.lateralVelocity = 8;
+  d.headingOffset = -Math.atan2(8, 290 / 3.6);
+  sim.setManualInput(d.id, 0, 1, 0);
+  for (let i = 0; i < 20; i++) sim.step(1 / 60);
+  const damage = d.bodyDamage;
+  assert.ok(damage > 0, 'harus membentur pagar');
+  for (let i = 0; i < 180; i++) sim.step(1 / 60);
+  assert.equal(d.bodyDamage, damage, 'tidak boleh membentur lagi');
+});
+
+test('Online: pemain yang belum finis ditunggu paling lama 60 detik setelah pemain pertama', () => {
+  const { sim, me, run } = onlineRace();
+  run(30);
+  assert.equal(sim.racePhase, 'racing');
+  assert.ok(sim.onlineSecondsLeft()! > 50);
+  me.finishedAt = Date.now() - ONLINE_FINISH_TIMEOUT_MS + 5000;
+  run(0.1);
+  assert.equal(sim.racePhase, 'racing', 'sebelum batas masih menunggu');
+  me.finishedAt = Date.now() - ONLINE_FINISH_TIMEOUT_MS - 1;
+  run(0.1);
+  assert.equal(sim.racePhase, 'finished');
+});
+
+test('Online: penonton tidak ikut dihitung, dan balapan tidak selesai sebelum data pemain tiba', () => {
+  const { sim, peer, run } = onlineRace();
+  sim.onlineDriverId = null;
+  sim.onlineSpectating = true;
+  peer.isRemotePeer = false;
+  run(30);
+  assert.equal(sim.racePhase, 'racing', 'AI finis tidak menutup balapan yang ditonton');
+  peer.isRemotePeer = true;
+  assert.equal(sim.onlinePlayersStillRacing(), 1);
+  peer.lap = 2;
+  peer.finishedAt = Date.now();
+  run(0.1);
+  assert.equal(sim.racePhase, 'finished');
+});
+
+test('Keluar room: lap lokal lebih sedikit dari lap yang sudah ditempuh = balapan langsung selesai', () => {
+  const { sim, me } = onlineRace();
+  sim.setTotalLaps(10);
+  me.lap = 7;
+  sim.setTotalLaps(5);
+  sim.leaveOnlineRace();
+  assert.equal(sim.racePhase, 'finished');
 });

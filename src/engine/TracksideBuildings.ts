@@ -1,8 +1,11 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { F1_TEAMS } from '../core/config';
-import { CircuitBounds, CircuitConfig } from './circuits';
+import { CircuitConfig } from './circuits';
+import { addMesh, Baker, canvasTexture, Disposables, Point, Quads, UvRect } from './geometry';
 import { PIT_BAY_SPACING_M, PitLayout } from './PitBays';
 import { FENCE_MIN_ELEVATION_M } from './RaceSimulation';
+import { BARRIER_OFFSET_M, GROUND_Y, inStand, isClear, PADDOCK_DEPTH_M, PointGrid, Sample, sampleCurve, Site, StandPlan, terrainY } from './trackLayout';
 
 /** Panjang gedung & teluk tiap tim (m); sisanya celah antar tim untuk melipir masuk/keluar. */
 const BAY_LENGTH_M = 12;
@@ -10,17 +13,66 @@ const BAY_LENGTH_M = 12;
 const BAY_HALF_DEPTH_M = 4.2;
 const GARAGE_DEPTH_M = 6;
 const CANOPY_HEIGHT_M = 5;
+/** Gedung pit panjang di belakang garasi (m). */
+const BUILDING_HEIGHT_M = 11.5;
+const BUILDING_DEPTH_M = 7;
+/** Ruang bebas di bawah gantry dari permukaan trek (m). */
+const GANTRY_CLEAR_M = 6;
+
+export function grandPrixName(data: CircuitConfig): string {
+  return `${data.name.split(' 1:1')[0].toUpperCase()} GRAND PRIX`;
+}
+
+const SIGN_SIZE = 1024;
+const signRect = (x: number, y: number, w: number, h: number): UvRect => [x / SIGN_SIZE, 1 - (y + h) / SIGN_SIZE, (x + w) / SIGN_SIZE, 1 - y / SIGN_SIZE];
+const teamRect = (i: number): UvRect => signRect((i % 2) * 512, Math.floor(i / 2) * 64, 512, 64);
+const GP_RECT = signRect(0, 320, 1024, 96);
+const TV_RECT = signRect(0, 416, 512, 288);
+
+/** Satu atlas untuk semua papan teks: nama tim, nama GP, dan layar TV. */
+function signTexture(gpName: string): THREE.CanvasTexture {
+  return canvasTexture(SIGN_SIZE, SIGN_SIZE, (ctx) => {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    F1_TEAMS.forEach((team, i) => {
+      const x = (i % 2) * 512;
+      const y = Math.floor(i / 2) * 64;
+      ctx.fillStyle = '#0b1120';
+      ctx.fillRect(x, y, 512, 64);
+      ctx.fillStyle = `#${team.color.toString(16).padStart(6, '0')}`;
+      ctx.fillRect(x, y + 54, 512, 10);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 38px system-ui, sans-serif';
+      ctx.fillText(team.name.toUpperCase(), x + 256, y + 28, 490);
+    });
+    ctx.fillStyle = '#10131b';
+    ctx.fillRect(0, 320, 1024, 96);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'italic 900 64px system-ui, sans-serif';
+    ctx.fillText(gpName, 512, 370, 980);
+    const g = ctx.createLinearGradient(0, 416, 512, 704);
+    g.addColorStop(0, '#0d3b8c');
+    g.addColorStop(1, '#0ea5a0');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 416, 512, 288);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'italic 900 90px system-ui, sans-serif';
+    ctx.fillText('LIVE', 256, 530);
+    ctx.font = 'bold 36px system-ui, sans-serif';
+    ctx.fillText(gpName, 256, 620, 480);
+  });
+}
+
+/** Papan menghadap -z (ke jalan pit / trek dari sisi pit). */
+function signFacingPit(quads: Quads, x: number, y: number, z: number, w: number, h: number, rect: UvRect): void {
+  quads.rect([x + w / 2, y - h / 2, z], [x - w / 2, y - h / 2, z], [x - w / 2, y + h / 2, z], [x + w / 2, y + h / 2, z], rect);
+}
 
 /**
  * Gedung pit per tim di kanan jalan pit: teluk servis beratap (tanpa tiang di sisi jalan, supaya mobil bisa melipir
  * masuk & keluar), garasi di belakangnya, garis teluk warna tim, dan papan nama tim.
  */
-export function buildTeamPitBuildings(
-  group: THREE.Group,
-  layout: PitLayout,
-  pitWidth: number,
-  disposables: Array<{ dispose: () => void }>
-): void {
+function buildTeamPitBuildings(solid: Baker, signs: Quads, layout: PitLayout, pitWidth: number, pitY: number): void {
   const count = F1_TEAMS.length;
   const bayZ = layout.laneZ + layout.bayOffsetM;
   const frontZ = bayZ - BAY_HALF_DEPTH_M;
@@ -28,366 +80,211 @@ export function buildTeamPitBuildings(
   const laneEdgeZ = layout.laneZ + pitWidth / 2;
 
   // Pelataran beton dari tepi jalan pit sampai garasi, sedikit di bawah aspal jalan pit
-  const apronDepth = bayZ + BAY_HALF_DEPTH_M - laneEdgeZ + 0.5;
-  const apronGeo = new THREE.PlaneGeometry(count * PIT_BAY_SPACING_M + 10, apronDepth);
-  apronGeo.rotateX(-Math.PI / 2);
-  const apronMat = new THREE.MeshLambertMaterial({ color: 0x64748b, flatShading: true });
-  const apron = new THREE.Mesh(apronGeo, apronMat);
-  apron.position.set(layout.centerX, 0.22, laneEdgeZ - 0.5 + apronDepth / 2);
-  group.add(apron);
-  disposables.push(apronGeo, apronMat);
-
-  const garageGeo = new THREE.BoxGeometry(BAY_LENGTH_M, CANOPY_HEIGHT_M, GARAGE_DEPTH_M);
-  const doorGeo = new THREE.BoxGeometry(BAY_LENGTH_M - 3, 3.4, 0.2);
-  const roofGeo = new THREE.BoxGeometry(BAY_LENGTH_M, 0.4, BAY_HALF_DEPTH_M * 2 + GARAGE_DEPTH_M);
-  const lineGeo = new THREE.BoxGeometry(BAY_LENGTH_M, 0.06, 0.35);
-  const wallMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, flatShading: true });
-  const doorMat = new THREE.MeshLambertMaterial({ color: 0x0f172a, flatShading: true });
-  const teamMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
-  disposables.push(garageGeo, doorGeo, roofGeo, lineGeo, wallMat, doorMat, teamMat);
-
-  const garages = new THREE.InstancedMesh(garageGeo, wallMat, count);
-  const doors = new THREE.InstancedMesh(doorGeo, doorMat, count);
-  const roofs = new THREE.InstancedMesh(roofGeo, teamMat, count);
-  const lines = new THREE.InstancedMesh(lineGeo, teamMat, count);
-  const m = new THREE.Matrix4();
-  const color = new THREE.Color();
-  const signGeo = new THREE.PlaneGeometry(BAY_LENGTH_M, 1.5);
-  // Menghadap jalan pit (-z)
-  signGeo.rotateY(Math.PI);
-  disposables.push(signGeo);
+  const apronDepth = garageZ + GARAGE_DEPTH_M / 2 - laneEdgeZ + 0.5;
+  solid.box(count * PIT_BAY_SPACING_M + 10, 0.9, apronDepth, 0x7b8494, layout.centerX, pitY - 0.45 - 0.01, laneEdgeZ - 0.5 + apronDepth / 2);
 
   F1_TEAMS.forEach((team, i) => {
     const { x } = layout.bays[i];
-    garages.setMatrixAt(i, m.makeTranslation(x, CANOPY_HEIGHT_M / 2, garageZ));
-    doors.setMatrixAt(i, m.makeTranslation(x, 1.9, garageZ - GARAGE_DEPTH_M / 2));
-    roofs.setMatrixAt(i, m.makeTranslation(x, CANOPY_HEIGHT_M + 0.2, bayZ + GARAGE_DEPTH_M / 2));
-    roofs.setColorAt(i, color.setHex(team.roofColor));
-    lines.setMatrixAt(i, m.makeTranslation(x, 0.24, frontZ));
-    lines.setColorAt(i, color.setHex(team.color));
-
-    const signTex = createTeamSignTexture(team.name, team.color);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
-    const sign = new THREE.Mesh(signGeo, signMat);
-    sign.position.set(x, CANOPY_HEIGHT_M + 0.55, frontZ - 0.05);
-    group.add(sign);
-    disposables.push(signTex, signMat);
+    solid.box(BAY_LENGTH_M, CANOPY_HEIGHT_M, GARAGE_DEPTH_M, 0xe2e8f0, x, CANOPY_HEIGHT_M / 2, garageZ);
+    solid.box(BAY_LENGTH_M - 3, 3.4, 0.2, 0x0f172a, x, 1.9, garageZ - GARAGE_DEPTH_M / 2);
+    solid.box(BAY_LENGTH_M, 0.4, BAY_HALF_DEPTH_M * 2 + GARAGE_DEPTH_M, team.roofColor, x, CANOPY_HEIGHT_M + 0.2, bayZ + GARAGE_DEPTH_M / 2);
+    solid.box(BAY_LENGTH_M, 0.06, 0.35, team.color, x, pitY + 0.03, frontZ);
+    signFacingPit(signs, x, CANOPY_HEIGHT_M + 0.55, frontZ - 0.05, BAY_LENGTH_M, 1.5, teamRect(i));
   });
-  group.add(garages, doors, roofs, lines);
 }
 
-function createTeamSignTexture(name: string, teamColor: number): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 64;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#0b1120';
-  ctx.fillRect(0, 0, c.width, c.height);
-  ctx.fillStyle = `#${teamColor.toString(16).padStart(6, '0')}`;
-  ctx.fillRect(0, 54, c.width, 10);
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 38px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(name.toUpperCase(), c.width / 2, 28);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/**
- * Menambahkan detail bangunan kompleks Pit & Paddock, di belakang & setelah deretan gedung pit (`lastBayX`):
- * Race Control Tower, Paddock Club VIP, 10 Team Motorhomes, 10 Logistics Trucks,
- * Medical Center + Helipad, dan Podium.
- */
-export function buildPitAndPaddockDetails(
-  group: THREE.Group,
-  lastBayX: number,
-  disposables: Array<{ dispose: () => void }>
-): void {
+/** Gedung pit panjang, menara race control, motorhome, truk, medical center, podium. */
+function buildPaddock(solid: Baker, signs: Quads, layout: PitLayout, depthM: number): void {
+  const lastBayX = layout.bays[layout.bays.length - 1].x;
   const towerX = lastBayX + 18;
-  const glassMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8, flatShading: true });
-  const darkMat = new THREE.MeshLambertMaterial({ color: 0x0f172a, flatShading: true });
-  const whiteMat = new THREE.MeshLambertMaterial({ color: 0xf1f5f9, flatShading: true });
-  const redMat = new THREE.MeshLambertMaterial({ color: 0xef4444, flatShading: true });
-  const goldMat = new THREE.MeshLambertMaterial({ color: 0xeab308, flatShading: true });
-  disposables.push(glassMat, darkMat, whiteMat, redMat, goldMat);
+  const length = F1_TEAMS.length * PIT_BAY_SPACING_M + 4;
+  const frontZ = layout.laneZ + layout.bayOffsetM + BAY_HALF_DEPTH_M + GARAGE_DEPTH_M;
+  const midZ = frontZ + BUILDING_DEPTH_M / 2;
+  const cx = layout.centerX;
+  solid.box(length, BUILDING_HEIGHT_M, BUILDING_DEPTH_M, 0xdde3ec, cx, BUILDING_HEIGHT_M / 2, midZ);
+  // Pita kaca gelap + sirip pemisah, atap tipis menjorok
+  solid.box(length - 2, 2.6, 0.3, 0x1d2a44, cx, 7.3, frontZ - 0.1);
+  solid.box(length - 2, 2.6, 0.3, 0x1d2a44, cx, 7.3, frontZ + BUILDING_DEPTH_M + 0.1);
+  for (let x = -length / 2 + 6; x < length / 2; x += 10) solid.box(0.25, 2.6, 0.2, 0x8c97a8, cx + x, 7.3, frontZ - 0.25);
+  solid.box(length + 4, 0.45, BUILDING_DEPTH_M + 4, 0x2a3140, cx, BUILDING_HEIGHT_M + 0.2, midZ - 1.2);
+  solid.box(length, 2.5, 0.3, 0x10131b, cx, 10, frontZ - 0.15);
+  for (const x of [-length / 3, 0, length / 3]) signFacingPit(signs, cx + x, 10, frontZ - 0.32, 26, 2.4, GP_RECT);
 
-  // 1. Race Control Tower (dekat garis start & pit wall)
-  const towerBaseGeo = new THREE.BoxGeometry(6.5, 13, 6.5);
-  const towerDeckGeo = new THREE.BoxGeometry(8.2, 3.2, 8.2);
-  const towerBase = new THREE.Mesh(towerBaseGeo, darkMat);
-  towerBase.position.set(towerX, 6.5, 48);
-  const towerDeck = new THREE.Mesh(towerDeckGeo, glassMat);
-  towerDeck.position.set(towerX, 13.5, 48);
-  group.add(towerBase, towerDeck);
-  disposables.push(towerBaseGeo, towerDeckGeo);
+  const towerZ = frontZ - 7;
+  solid.box(6.5, 13, 6.5, 0x1e2635, towerX, 6.5, towerZ);
+  solid.box(8.2, 3.2, 8.2, 0x4cb6e8, towerX, 13.5, towerZ);
+  solid.box(9, 0.4, 9, 0xf1f5f9, towerX, 15.4, towerZ);
+  // Sirkuit sempit: hanya gedung pit & menara, tanpa motorhome/truk
+  if (depthM < PADDOCK_DEPTH_M * 0.8) return;
+  const backZ = frontZ + BUILDING_DEPTH_M;
 
-  // 2. Paddock Club VIP Building (2 lantai di belakang garasi)
-  const vipBodyGeo = new THREE.BoxGeometry(58, 7.5, 11);
-  const vipRoofGeo = new THREE.BoxGeometry(62, 0.8, 13);
-  const vipBody = new THREE.Mesh(vipBodyGeo, darkMat);
-  vipBody.position.set(-4, 3.75, 62.5);
-  const vipRoof = new THREE.Mesh(vipRoofGeo, whiteMat);
-  vipRoof.position.set(-4, 7.9, 62.5);
-  group.add(vipBody, vipRoof);
-  disposables.push(vipBodyGeo, vipRoofGeo);
-
-  // 3. 10 Team Motorhomes & 10 Logistics Trucks (InstancedMesh untuk efisiensi draw call)
-  const mhGeo = new THREE.BoxGeometry(7.2, 5.2, 9.0);
-  const mhMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
-  const motorhomes = new THREE.InstancedMesh(mhGeo, mhMat, F1_TEAMS.length);
-
-  const truckGeo = new THREE.BoxGeometry(3.0, 3.8, 12.5);
-  const truckMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
-  const trucks = new THREE.InstancedMesh(truckGeo, truckMat, F1_TEAMS.length);
-
-  const dummy = new THREE.Object3D();
-  const color = new THREE.Color();
-  F1_TEAMS.forEach((team, idx) => {
-    const xPos = -48 + idx * 9.8;
-    dummy.position.set(xPos, 2.6, 79);
-    dummy.rotation.set(0, 0, 0);
-    dummy.updateMatrix();
-    motorhomes.setMatrixAt(idx, dummy.matrix);
-    color.setHex(team.color);
-    motorhomes.setColorAt(idx, color);
-
-    dummy.position.set(xPos, 1.9, 94);
-    dummy.updateMatrix();
-    trucks.setMatrixAt(idx, dummy.matrix);
-    trucks.setColorAt(idx, color);
+  F1_TEAMS.forEach((team, i) => {
+    const x = -48 + i * 9.8;
+    solid.box(7.2, 5.2, 9, team.color, x, 2.6, backZ + 17);
+    solid.box(7.4, 0.9, 9.2, 0x1d2a44, x, 3.6, backZ + 17);
+    // Truk: trailer, kabin, sasis gelap
+    solid.box(3, 2.9, 9.5, team.color, x, 2.55, backZ + 33.5);
+    solid.box(2.9, 2.5, 2.4, 0xe2e8f0, x, 2.1, backZ + 27.2);
+    solid.box(2.7, 0.9, 12.6, 0x14181f, x, 0.65, backZ + 32);
+    solid.add(new THREE.ConeGeometry(2.8, 2.2, 6), [0xef4444, 0x3b82f6, 0xf8fafc, 0x10b981][i % 4], x + 4, 1.6, backZ + 9.5);
   });
-  motorhomes.instanceMatrix.needsUpdate = true;
-  if (motorhomes.instanceColor) motorhomes.instanceColor.needsUpdate = true;
-  trucks.instanceMatrix.needsUpdate = true;
-  if (trucks.instanceColor) trucks.instanceColor.needsUpdate = true;
-  group.add(motorhomes, trucks);
-  disposables.push(mhGeo, mhMat, truckGeo, truckMat);
+  solid.box(150, 0.6, depthM - 4, 0x6b7280, cx, -0.2, backZ + depthM / 2 - 2);
 
-  // 4. Medical Center + Helipad (H)
-  const medGeo = new THREE.BoxGeometry(12, 4.2, 9);
-  const med = new THREE.Mesh(medGeo, whiteMat);
-  med.position.set(towerX, 2.1, 62);
-  const padGeo = new THREE.CylinderGeometry(7, 7, 0.25, 16);
-  const pad = new THREE.Mesh(padGeo, darkMat);
-  pad.position.set(towerX, 0.15, 78);
-  const crossGeo = new THREE.BoxGeometry(4.5, 0.3, 1.2);
-  const cross1 = new THREE.Mesh(crossGeo, redMat);
-  cross1.position.set(towerX, 4.3, 62);
-  const cross2 = new THREE.Mesh(crossGeo, redMat);
-  cross2.rotation.y = Math.PI / 2;
-  cross2.position.set(towerX, 4.3, 62);
-  group.add(med, pad, cross1, cross2);
-  disposables.push(medGeo, padGeo, crossGeo);
-
-  // 5. Podium Structure (P1, P2, P3 di dekat pit exit)
-  const podBaseGeo = new THREE.BoxGeometry(8, 2.2, 4);
-  const podBase = new THREE.Mesh(podBaseGeo, goldMat);
-  podBase.position.set(towerX + 14, 1.1, 48);
-  group.add(podBase);
-  disposables.push(podBaseGeo);
+  // Medical center + helipad, podium
+  solid.box(12, 4.2, 9, 0xf1f5f9, towerX, 2.1, backZ + 2);
+  solid.box(4.5, 0.3, 1.2, 0xef4444, towerX, 4.3, backZ + 2);
+  solid.box(1.2, 0.3, 4.5, 0xef4444, towerX, 4.3, backZ + 2);
+  solid.add(new THREE.CylinderGeometry(7, 7, 0.25, 16), 0x1e2635, towerX, 0.15, backZ + 16);
+  solid.box(8, 2.2, 4, 0xeab308, towerX + 14, 1.1, towerZ);
 }
 
-/**
- * Menambahkan bangunan sepanjang lintasan: Corner Grandstands + Instanced Crowd,
- * Sponsor Gantries, Marshal Posts + LED, Light Poles, dan Monte Carlo City (Monaco).
- */
-export function buildTracksideStructures(
+/** Gantry start/finish: nama GP + 5 panel lampu menghadap mobil yang datang (-x). */
+function buildStartGantry(
   group: THREE.Group,
-  trackCurve: THREE.CatmullRomCurve3,
+  solid: Baker,
+  signs: Quads,
   data: CircuitConfig,
-  bounds: CircuitBounds,
-  disposables: Array<{ dispose: () => void }>
+  start: THREE.Vector3,
+  disposables: Disposables
 ): void {
-  const up = new THREE.Vector3(0, 1, 0);
-  const dummy = new THREE.Object3D();
+  // Ruas start sejajar sumbu x, arah +x
+  const { x: startX, z } = start;
+  const trackY = Math.max(0.2, start.y);
+  // Tiang di belakang papan: di lintasan lurus tidak ada yang berdiri di antara trek & pagar
+  const half = data.trackWidth / 2 + BARRIER_OFFSET_M + 0.6;
+  const span = half * 2;
+  const beamY = trackY + GANTRY_CLEAR_M + 0.9;
+  for (const side of [-1, 1]) {
+    solid.box(0.8, beamY + 3, 0.8, 0x1a1f2b, startX, (beamY + 3) / 2, z + side * half);
+  }
+  solid.box(1, 1.8, span + 1, 0x10131b, startX, beamY, z);
+  const x = startX - 0.52;
+  const w = 7.5;
+  signs.rect([x, beamY - 0.7, z - w], [x, beamY - 0.7, z + w], [x, beamY + 0.7, z + w], [x, beamY + 0.7, z - w], GP_RECT);
 
-  // 1. 4 Corner Grandstands + Instanced Crowd
-  const standGeo = new THREE.BoxGeometry(36, 6.5, 11);
-  const standMat = new THREE.MeshLambertMaterial({ color: 0x334155, flatShading: true });
-  const roofGeo = new THREE.BoxGeometry(38, 0.6, 12);
-  const roofMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, flatShading: true });
-  const crowdGeo = new THREE.BoxGeometry(1.1, 1.3, 1.1);
-  const crowdMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
+  const lamps: THREE.BufferGeometry[] = [];
+  const panelY = beamY + 2;
+  solid.box(0.4, 0.2, 9, 0x2a3140, startX, panelY - 1, z);
+  for (let i = -2; i <= 2; i++) {
+    solid.box(0.6, 1.9, 1.35, 0x08090d, startX, panelY, z + i * 1.6);
+    for (const dy of [-0.42, 0.42]) {
+      const lamp = new THREE.CircleGeometry(0.34, 12);
+      lamp.rotateY(-Math.PI / 2);
+      lamp.translate(startX - 0.32, panelY + dy, z + i * 1.6);
+      lamps.push(lamp);
+    }
+  }
+  const lampGeo = mergeGeometries(lamps);
+  for (const lamp of lamps) lamp.dispose();
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0xff2a1f });
+  addMesh(group, lampGeo, lampMat, disposables);
+  group.userData.startLightMat = lampMat;
+}
 
-  const standTs = [0.08, 0.16, 0.26, 0.36, 0.46, 0.56, 0.66, 0.76, 0.85, 0.93];
-  const stands = new THREE.InstancedMesh(standGeo, standMat, standTs.length);
-  const roofs = new THREE.InstancedMesh(roofGeo, roofMat, standTs.length);
-  const crowdPerStand = 24;
-  const crowd = new THREE.InstancedMesh(crowdGeo, crowdMat, standTs.length * crowdPerStand);
-  const crowdPalette = [0xef4444, 0x3b82f6, 0xeab308, 0x10b981, 0xf8fafc];
-  const cColor = new THREE.Color();
+export interface Banner {
+  corners: [Point, Point, Point, Point];
+  sponsor: number;
+}
 
-  standTs.forEach((t, idx) => {
-    const pt = trackCurve.getPointAt(t);
-    const tangent = trackCurve.getTangentAt(t).normalize();
-    const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
-    const offset = data.trackWidth * 0.5 + 22;
-    const pos = pt.clone().addScaledVector(right, offset);
+/** Gantry sponsor, pos marshal, dan layar TV — semuanya di belakang pagar. */
+function buildTrackside(
+  solid: Baker,
+  signs: Quads,
+  site: Site,
+  stands: StandPlan[]
+): Banner[] {
+  const { samples, halfWidth: hw } = site;
+  const n = samples.length;
+  const banners: Banner[] = [];
+  const beside = (p: Sample, off: number): [number, number] => [p.x + p.rx * off, p.z + p.rz * off];
+  const yawOf = (p: Sample): number => Math.atan2(p.tx, p.tz);
+  const free = (p: Sample, off: number, margin: number): boolean => {
+    const [x, z] = beside(p, off);
+    return p.h < FENCE_MIN_ELEVATION_M && isClear(site, x, z, margin) && !inStand(stands, x, z, 2);
+  };
 
-    dummy.position.set(pos.x, pos.y + 3.25, pos.z);
-    dummy.lookAt(pt.x, pos.y + 3.25, pt.z);
-    dummy.updateMatrix();
-    stands.setMatrixAt(idx, dummy.matrix);
-
-    dummy.position.set(pos.x, pos.y + 7.2, pos.z);
-    dummy.updateMatrix();
-    roofs.setMatrixAt(idx, dummy.matrix);
-
-    for (let c = 0; c < crowdPerStand; c++) {
-      const along = ((c % 12) - 5.5) * 2.7;
-      const tier = Math.floor(c / 12);
-      const cPos = pos
-        .clone()
-        .addScaledVector(tangent, along)
-        .addScaledVector(right, tier * 2.4 - 2.5);
-      dummy.position.set(cPos.x, pos.y + 4.8 + tier * 1.4, cPos.z);
-      dummy.updateMatrix();
-      const ci = idx * crowdPerStand + c;
-      crowd.setMatrixAt(ci, dummy.matrix);
-      cColor.setHex(crowdPalette[ci % crowdPalette.length]);
-      crowd.setColorAt(ci, cColor);
+  [0.12, 0.25, 0.4, 0.55, 0.72, 0.88].forEach((t, i) => {
+    const p = samples[Math.floor(t * n)];
+    const off = hw + BARRIER_OFFSET_M + 0.6;
+    if (!free(p, -off, 8.5) || !free(p, off, 8.5)) return;
+    const top = p.y + GANTRY_CLEAR_M + 1.8;
+    for (const side of [-1, 1]) {
+      const [x, z] = beside(p, side * off);
+      solid.box(0.6, top - GROUND_Y, 0.6, 0x1a1f2b, x, (top + GROUND_Y) / 2, z, yawOf(p));
+    }
+    solid.box(off * 2, 1.8, 0.6, 0x10131b, p.x, top - 0.9, p.z, yawOf(p));
+    // Tiga panel iklan menghadap mobil yang datang
+    const y0 = top - 1.75;
+    for (let k = -1; k <= 1; k++) {
+      const at = (o: number, y: number): Point => [p.x + p.rx * o - p.tx * 0.32, y, p.z + p.rz * o - p.tz * 0.32];
+      banners.push({ corners: [at(k * 8 - 3.8, y0), at(k * 8 + 3.8, y0), at(k * 8 + 3.8, y0 + 1.6), at(k * 8 - 3.8, y0 + 1.6)], sponsor: i * 3 + k + 1 });
     }
   });
-  stands.instanceMatrix.needsUpdate = true;
-  roofs.instanceMatrix.needsUpdate = true;
-  crowd.instanceMatrix.needsUpdate = true;
-  if (crowd.instanceColor) crowd.instanceColor.needsUpdate = true;
-  group.add(stands, roofs, crowd);
-  disposables.push(standGeo, standMat, roofGeo, roofMat, crowdGeo, crowdMat);
 
-  // 2. 6 Sponsor Gantries melintang di atas lintasan
-  const gantrySpan = data.trackWidth + 5;
-  const gBeamGeo = new THREE.BoxGeometry(gantrySpan, 1.8, 1.4);
-  const gMat = new THREE.MeshLambertMaterial({ color: 0x0f172a, flatShading: true });
-  const gantryTs = [0.12, 0.25, 0.4, 0.55, 0.72, 0.88];
-  const gantries = new THREE.InstancedMesh(gBeamGeo, gMat, gantryTs.length);
-  gantryTs.forEach((t, idx) => {
-    const pt = trackCurve.getPointAt(t);
-    const tangent = trackCurve.getTangentAt(t).normalize();
-    dummy.position.set(pt.x, pt.y + 6.8, pt.z);
-    dummy.lookAt(pt.x + tangent.x, pt.y + 6.8, pt.z + tangent.z);
-    dummy.updateMatrix();
-    gantries.setMatrixAt(idx, dummy.matrix);
-  });
-  gantries.instanceMatrix.needsUpdate = true;
-  group.add(gantries);
-  disposables.push(gBeamGeo, gMat);
-
-  // 3. 16 Marshal Posts + 80 Trackside Light Poles (InstancedMesh)
-  const hutGeo = new THREE.BoxGeometry(2.6, 2.4, 2.6);
-  const hutMat = new THREE.MeshLambertMaterial({ color: 0xf97316, flatShading: true });
-  const marshalCount = 16;
-  const huts = new THREE.InstancedMesh(hutGeo, hutMat, marshalCount);
-  for (let i = 0; i < marshalCount; i++) {
-    const t = (i + 0.5) / marshalCount;
-    const pt = trackCurve.getPointAt(t);
-    const tangent = trackCurve.getTangentAt(t).normalize();
-    const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
-    const pos = pt.clone().addScaledVector(right, -(data.trackWidth * 0.5 + 6.5));
-    dummy.position.set(pos.x, pos.y + 1.2, pos.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.updateMatrix();
-    huts.setMatrixAt(i, dummy.matrix);
+  for (let i = 0; i < 16; i++) {
+    const p = samples[Math.floor(((i + 0.5) / 16) * n)];
+    const off = -(hw + BARRIER_OFFSET_M + 2.5);
+    if (!free(p, off, 10)) continue;
+    const [x, z] = beside(p, off);
+    const y = terrainY(hw, p.y, -off, p.h);
+    solid.box(2.6, 2.4, 2.6, 0xf97316, x, y + 1.2, z, yawOf(p));
+    solid.box(3, 0.25, 3, 0xf8fafc, x, y + 2.5, z, yawOf(p));
   }
-  huts.instanceMatrix.needsUpdate = true;
-  group.add(huts);
-  disposables.push(hutGeo, hutMat);
 
-  const poleGeo = new THREE.CylinderGeometry(0.18, 0.25, 9.5, 6);
-  const poleMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, flatShading: true });
-  const poleCount = 80;
-  const poles = new THREE.InstancedMesh(poleGeo, poleMat, poleCount);
-  for (let i = 0; i < poleCount; i++) {
-    const t = i / poleCount;
-    const pt = trackCurve.getPointAt(t);
-    const tangent = trackCurve.getTangentAt(t).normalize();
-    const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
-    const pos = pt.clone().addScaledVector(right, data.trackWidth * 0.5 + 4.5);
-    dummy.position.set(pos.x, pos.y + 4.75, pos.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.updateMatrix();
-    poles.setMatrixAt(i, dummy.matrix);
+  for (let i = 0; i < 6; i++) {
+    const p = samples[Math.floor(((i + 0.1) / 6) * n)];
+    const off = -(hw + BARRIER_OFFSET_M + 6);
+    if (!free(p, off, 13)) continue;
+    const [x, z] = beside(p, off);
+    const y = terrainY(hw, p.y, -off, p.h);
+    solid.box(0.8, 4.5, 0.8, 0x1a1f2b, x, y + 2.25, z);
+    solid.box(0.6, 5.9, 10.4, 0x10131b, x, y + 7.2, z, yawOf(p));
+    // Layar menghadap trek (ke kanan dari sisi kiri)
+    const at = (along: number, dy: number): Point => [x + p.rx * 0.35 + p.tx * along, y + 7.2 + dy, z + p.rz * 0.35 + p.tz * along];
+    signs.rect(at(-5, -2.75), at(5, -2.75), at(5, 2.75), at(-5, 2.75), TV_RECT);
   }
-  poles.instanceMatrix.needsUpdate = true;
-  group.add(poles);
-  disposables.push(poleGeo, poleMat);
-
-  // 3b. 32 Bangunan Trackside (Chalets, Media Villas, Fan Zone) + 6 Giant TV Screens
-  const villaGeo = new THREE.BoxGeometry(16, 1, 14);
-  const villaMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
-  const villaCount = 32;
-  const villas = new THREE.InstancedMesh(villaGeo, villaMat, villaCount);
-  const villaPalette = [0xf8fafc, 0xcbd5e1, 0x94a3b8, 0xe2e8f0, 0xfde68a];
-  for (let i = 0; i < villaCount; i++) {
-    const t = (i + 0.25) / villaCount;
-    const pt = trackCurve.getPointAt(t);
-    const tangent = trackCurve.getTangentAt(t).normalize();
-    const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
-    const side = i % 2 === 0 ? 1 : -1;
-    const dist = data.trackWidth * 0.5 + 32 + (i % 3) * 10;
-    const h = 7 + (i % 4) * 4.5;
-    const pos = pt.clone().addScaledVector(right, side * dist);
-    dummy.position.set(pos.x, Math.max(0, pt.y) + h * 0.5, pos.z);
-    dummy.scale.set(1, h, 1);
-    dummy.lookAt(pt.x, Math.max(0, pt.y) + h * 0.5, pt.z);
-    dummy.updateMatrix();
-    villas.setMatrixAt(i, dummy.matrix);
-    cColor.setHex(villaPalette[i % villaPalette.length]);
-    villas.setColorAt(i, cColor);
-  }
-  villas.instanceMatrix.needsUpdate = true;
-  if (villas.instanceColor) villas.instanceColor.needsUpdate = true;
-
-  const tvGeo = new THREE.BoxGeometry(10, 5.5, 0.8);
-  const tvMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9 });
-  const tvCount = 6;
-  const tvs = new THREE.InstancedMesh(tvGeo, tvMat, tvCount);
-  for (let i = 0; i < tvCount; i++) {
-    const t = (i + 0.1) / tvCount;
-    const pt = trackCurve.getPointAt(t);
-    const tangent = trackCurve.getTangentAt(t).normalize();
-    const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
-    const pos = pt.clone().addScaledVector(right, -(data.trackWidth * 0.5 + 14));
-    dummy.position.set(pos.x, Math.max(0, pt.y) + 6.5, pos.z);
-    dummy.scale.set(1, 1, 1);
-    dummy.lookAt(pt.x, Math.max(0, pt.y) + 6.5, pt.z);
-    dummy.updateMatrix();
-    tvs.setMatrixAt(i, dummy.matrix);
-  }
-  tvs.instanceMatrix.needsUpdate = true;
-  group.add(villas, tvs);
-  disposables.push(villaGeo, villaMat, tvGeo, tvMat);
-
-  // 4. Khusus Monaco: Monte Carlo City Buildings (InstancedMesh)
-  if (data.harborWater) {
-    const cityGeo = new THREE.BoxGeometry(26, 1, 26);
-    const cityMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, flatShading: true });
-    const cityCount = 40;
-    const city = new THREE.InstancedMesh(cityGeo, cityMat, cityCount);
-    const cityPalette = [0xe2e8f0, 0xfde68a, 0xfecaca, 0xcbd5e1];
-    for (let i = 0; i < cityCount; i++) {
-      const h = 18 + (i % 5) * 14;
-      const cx = bounds.centerX - 420 + (i % 10) * 85;
-      const cz = bounds.centerZ - 480 - Math.floor(i / 10) * 65;
-      dummy.position.set(cx, h * 0.5, cz);
-      dummy.scale.set(1, h, 1);
-      dummy.rotation.set(0, 0, 0);
-      dummy.updateMatrix();
-      city.setMatrixAt(i, dummy.matrix);
-      cColor.setHex(cityPalette[i % cityPalette.length]);
-      city.setColorAt(i, cColor);
-    }
-    city.instanceMatrix.needsUpdate = true;
-    if (city.instanceColor) city.instanceColor.needsUpdate = true;
-    group.add(city);
-    disposables.push(cityGeo, cityMat);
-  }
+  return banners;
 }
 
 /**
- * Membangun tiang penyangga beton & pagar pengaman otomatis untuk segmen trek
+ * Semua bangunan sirkuit: garasi tim, paddock, gantry, dan perlengkapan tepi lintasan.
+ * Mengembalikan panel iklan gantry untuk digambar bersama papan pagar.
+ */
+export function buildBuildings(
+  group: THREE.Group,
+  data: CircuitConfig,
+  site: Site,
+  stands: StandPlan[],
+  pitLayout: PitLayout,
+  pitY: number,
+  start: THREE.Vector3,
+  disposables: Disposables
+): Banner[] {
+  const solid = new Baker();
+  const signs = new Quads();
+  buildTeamPitBuildings(solid, signs, pitLayout, data.pitWidth, pitY);
+  buildPaddock(solid, signs, pitLayout, data.paddockDepthM ?? PADDOCK_DEPTH_M);
+  // Pit wall di antara tepi trek & jalan pit
+  const wallH = Math.max(0.2, start.y) + 1.1;
+  solid.box(F1_TEAMS.length * PIT_BAY_SPACING_M, wallH, 0.8, 0x2b3446, pitLayout.centerX, wallH / 2, 20 + data.trackWidth * 0.5 + 0.4);
+  buildStartGantry(group, solid, signs, data, start, disposables);
+  const banners = buildTrackside(solid, signs, site, stands);
+  solid.build(group, disposables);
+
+  const map = signTexture(grandPrixName(data));
+  disposables.push(map);
+  addMesh(group, signs.build(), new THREE.MeshBasicMaterial({ map }), disposables);
+  return banners;
+}
+
+/** Ruas setinggi ini (m) ditopang pilar; di atas ruas lain diberi gelagar beton. */
+const PIER_MIN_M = 4.2;
+const PIER_STEP_M = 12;
+const DECK_DEPTH_M = 1;
+const CONCRETE = 0x94a3b8;
+
+/**
+ * Membangun tiang penyangga beton, gelagar dek & pagar pengaman untuk segmen trek
  * yang melintas di atas jalur lain (jembatan / overpass, mis. Suzuka Figure-8).
  */
 export function buildTrackBridges(
@@ -396,70 +293,42 @@ export function buildTrackBridges(
   data: CircuitConfig,
   disposables: Array<{ dispose: () => void }>
 ): void {
-  const up = new THREE.Vector3(0, 1, 0);
-  const bridgePts: Array<{ pt: THREE.Vector3; tangent: THREE.Vector3 }> = [];
-  const samples = 120;
-  for (let i = 0; i < samples; i++) {
-    const t = i / samples;
-    const pt = trackCurve.getPointAt(t);
-    if (pt.y >= 4.2) {
-      bridgePts.push({ pt, tangent: trackCurve.getTangentAt(t).normalize() });
-    }
-  }
-  // Pagar dibangun walau tidak ada ruas setinggi pilar (>= 4,2 m)
-  const fenceGeo = buildBridgeFenceGeometry(trackCurve, data.trackWidth * 0.5 + 1.4);
+  // Sirkuit perbukitan: tanah yang menopang, bukan jembatan
+  if (data.hills) return;
+  const half = data.trackWidth * 0.5 + 1.4;
+  // Pagar dibangun walau tidak ada ruas setinggi pilar
+  const fenceGeo = buildBridgeFenceGeometry(trackCurve, half);
   const fenceMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, flatShading: true, side: THREE.DoubleSide });
   group.add(new THREE.Mesh(fenceGeo, fenceMat));
   disposables.push(fenceGeo, fenceMat);
-  if (bridgePts.length === 0) return;
 
-  // Sampel seluruh lintasan untuk mencegah fondasi jembatan muncul di tengah track lain
-  const denseTrack = trackCurve.getPoints(360);
-  const clearDistSq = Math.pow(data.trackWidth * 0.65 + 2.8, 2);
-  const isPierClearOfTrack = (px: number, pz: number, bridgeY: number): boolean => {
-    for (let k = 0; k < denseTrack.length; k++) {
-      const tp = denseTrack[k];
-      if (tp.y >= bridgeY - 1.2) continue;
-      const dx = px - tp.x;
-      const dz = pz - tp.z;
-      if (dx * dx + dz * dz < clearDistSq) {
-        return false;
-      }
+  const dense = sampleCurve(trackCurve, 4, true);
+  const grid = new PointGrid(dense);
+  /** Ada ruas lain jauh di bawah titik ini. */
+  const over = (p: Sample, x: number, z: number, r: number) => grid.near(x, z, r, (o) => o.y < p.y - 3);
+  const deck = new Quads();
+  const piers = new Baker();
+  const step = Math.round(PIER_STEP_M / 4);
+  dense.forEach((a, i) => {
+    if (a.y < PIER_MIN_M) return;
+    const b = dense[(i + 1) % dense.length];
+    if (over(a, a.x, a.z, data.trackWidth + 6)) {
+      const at = (p: Sample, side: number, y: number): Point => [p.x + p.rx * half * side, p.y + y, p.z + p.rz * half * side];
+      for (const side of [-1, 1]) deck.add(at(a, side, -DECK_DEPTH_M), at(b, side, -DECK_DEPTH_M), at(b, side, 0), at(a, side, 0), CONCRETE);
+      deck.add(at(a, -1, -DECK_DEPTH_M), at(a, 1, -DECK_DEPTH_M), at(b, 1, -DECK_DEPTH_M), at(b, -1, -DECK_DEPTH_M), 0x6b7687);
     }
-    return true;
-  };
-
-  const pierGeo = new THREE.BoxGeometry(2.2, 1, 2.2);
-  const pierMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, flatShading: true });
-  const pierMatrices: THREE.Matrix4[] = [];
-  const dummy = new THREE.Object3D();
-
-  bridgePts.forEach(({ pt, tangent }) => {
-    const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
-    const sideOffset = data.trackWidth * 0.5 + 1.4;
-
-    for (let side = 0; side < 2; side++) {
-      const sign = side === 0 ? -1 : 1;
-      const sx = pt.x + right.x * sideOffset * sign;
-      const sz = pt.z + right.z * sideOffset * sign;
-
-      if (isPierClearOfTrack(sx, sz, pt.y)) {
-        dummy.position.set(sx, pt.y * 0.5, sz);
-        dummy.scale.set(1, Math.max(1, pt.y), 1);
-        dummy.rotation.set(0, 0, 0);
-        dummy.updateMatrix();
-        pierMatrices.push(dummy.matrix.clone());
-      }
+    if (i % step !== 0) return;
+    for (const side of [-1, 1]) {
+      const x = a.x + a.rx * half * side;
+      const z = a.z + a.rz * half * side;
+      // Pilar tidak boleh berdiri di ruas yang dilintasi
+      const h = a.y - DECK_DEPTH_M * 0.5;
+      if (!over(a, x, z, data.trackWidth * 0.65 + 2.8)) piers.box(2.2, h, 2.2, CONCRETE, x, h / 2, z);
     }
   });
-
-  if (pierMatrices.length > 0) {
-    const piers = new THREE.InstancedMesh(pierGeo, pierMat, pierMatrices.length);
-    pierMatrices.forEach((m, i) => piers.setMatrixAt(i, m));
-    piers.instanceMatrix.needsUpdate = true;
-    group.add(piers);
-  }
-  disposables.push(pierGeo, pierMat);
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  addMesh(group, deck.build(), mat, disposables).castShadow = true;
+  piers.build(group, disposables);
 }
 
 const FENCE_HEIGHT_M = 1.1;
@@ -491,7 +360,7 @@ function buildBridgeFenceGeometry(trackCurve: THREE.CatmullRomCurve3, sideOffset
       for (const s of [a, b]) {
         const x = s.pt.x + s.right.x * sideOffset * sign;
         const z = s.pt.z + s.right.z * sideOffset * sign;
-        const deckY = Math.max(0.2, s.pt.y) + 0.09;
+        const deckY = Math.max(0.2, s.pt.y) - 0.02;
         positions.push(x, deckY, z, x, deckY + FENCE_HEIGHT_M, z);
       }
       indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);

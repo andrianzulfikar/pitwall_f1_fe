@@ -1,0 +1,108 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { AiTrack, aiSteer } from '../src/engine/AiDriver';
+import { RaceSimulation } from '../src/engine/RaceSimulation';
+
+const LEN = 3000;
+const N = 600;
+/** Lurus dengan satu tikungan kiri radius 40 m di 1500–1600 m (rad per lap). */
+const corner = Array.from({ length: N }, (_, i) => (i >= 300 && i < 320 ? LEN / 40 : 0));
+
+/** Sim di trek lurus: mobil AI (dipilih lewat indeks) + mobil "pemain lain" yang melaju tetap. */
+function straight(halfWidth: number, cars: { at: number; lane: number; kmh: number }[]) {
+  const hits: number[] = [];
+  const sim = new RaceSimulation(undefined, undefined, (id) => hits.push(id));
+  sim.racePhase = 'racing';
+  sim.manualDriveEnabled = false;
+  sim.circuitLengthMeters = 5000;
+  sim.trackHalfWidth = halfWidth;
+  sim.drivers = sim.drivers.slice(2, 2 + cars.length);
+  sim.drivers.forEach((d, i) => {
+    const { at, lane, kmh } = cars[i];
+    d.trackT = d.targetTrackT = at / 5000;
+    d.totalProgress = 1 + d.trackT;
+    d.lap = 2;
+    d.laneOffset = d.targetLaneOffset = lane;
+    d.speedKmh = kmh;
+    d.isRemotePeer = i > 0;
+  });
+  return { sim, hits, ai: sim.drivers[0] };
+}
+
+test('AI: backward pass membuat rem cukup awal dan tetap benar saat grip turun', () => {
+  const track = new AiTrack();
+  track.ensure(corner, LEN, 9, 1.5);
+  for (const grip of [0.8, 1]) {
+    for (let i = 0; i < N; i++) {
+      const v = track.speedAt(i / N, grip);
+      const next = track.speedAt((i + 1) / N, grip);
+      assert.ok(v * v - next * next <= 2 * 20 * grip * (LEN / N) + 1e-6, `rem berlebihan di sampel ${i} (${v} -> ${next})`);
+    }
+  }
+  const apex = track.speedAt(310 / N, 1);
+  assert.ok(apex < 30, `tikungan radius 40 m harus lambat (${apex})`);
+  assert.ok(track.speedAt(290 / N, 1) < 60, 'harus sudah mengerem 50 m sebelum tikungan');
+  assert.ok(track.speedAt(50 / N, 1) > 90, 'jauh dari tikungan tetap kencang');
+  assert.ok(track.speedAt(290 / N, 0.8) < track.speedAt(290 / N, 1));
+});
+
+test('AI: racing line dalam batas trek, kontinu, dan luar-dalam-luar', () => {
+  const track = new AiTrack();
+  track.ensure(corner, LEN, 9, 1.5);
+  let prev = track.lineAt(0);
+  for (let i = 1; i <= N * 4; i++) {
+    const x = track.lineAt(i / (N * 4));
+    assert.ok(Math.abs(x) <= 7.5 + 1e-9, `keluar batas (${x})`);
+    assert.ok(Math.abs(x - prev) < 0.5, `lompatan ${Math.abs(x - prev)} m di ${i}`);
+    prev = x;
+  }
+  assert.ok(track.lineAt(310 / N) < -3, 'apex tikungan kiri di sisi kiri');
+  assert.ok(track.lineAt(275 / N) > 1 && track.lineAt(345 / N) > 1, 'masuk & keluar dari sisi kanan');
+});
+
+test('AI: menyalip mobil lambat tanpa senggolan lalu kembali ke jalur', () => {
+  const { sim, hits, ai } = straight(8, [{ at: 100, lane: 0, kmh: 250 }, { at: 220, lane: 0, kmh: 80 }]);
+  const slow = sim.drivers[1];
+  for (let i = 0; i < 400; i++) sim.step(1 / 60);
+  assert.ok(ai.totalProgress > slow.totalProgress + 20 / 5000, 'harus sudah di depan');
+  assert.equal(hits.length, 0);
+  assert.ok(Math.abs(ai.laneOffset) < 1, `kembali ke racing line (${ai.laneOffset})`);
+});
+
+test('AI: dua lajur tertutup = mengikuti, tidak menabrak', () => {
+  const { sim, hits, ai } = straight(4, [
+    { at: 100, lane: 0, kmh: 280 }, { at: 220, lane: -1.6, kmh: 60 }, { at: 220, lane: 1.6, kmh: 60 },
+  ]);
+  for (let i = 0; i < 600; i++) sim.step(1 / 60);
+  assert.equal(hits.length, 0);
+  assert.ok(ai.totalProgress < sim.drivers[1].totalProgress, 'tetap di belakang');
+  assert.ok(ai.speedKmh > 40 && ai.speedKmh < 80, `menyamakan laju (${ai.speedKmh})`);
+});
+
+test('AI: laju samping dibatasi dan balapan penuh deterministik', () => {
+  assert.equal(aiSteer(3, -3, 0, false, 0.1), 3, 'mobil diam tidak bergeser');
+  const run = () => {
+    const sim = new RaceSimulation();
+    sim.racePhase = 'racing';
+    sim.manualDriveEnabled = false;
+    sim.setTrackCurvature(Array.from({ length: N }, (_, i) => (i % 150 < 20 ? 250 : 0)));
+    let maxLat = 0;
+    for (let i = 0; i < 1800; i++) {
+      const before = sim.drivers.map((d) => d.laneOffset);
+      sim.step(1 / 60);
+      sim.drivers.forEach((d, j) => {
+        if (d.lateralVelocity === 0) maxLat = Math.max(maxLat, Math.abs(d.laneOffset - before[j]) * 60);
+      });
+    }
+    return { maxLat, state: sim.drivers.map((d) => [d.trackT, d.laneOffset, d.speedKmh]) };
+  };
+  const a = run();
+  assert.ok(a.maxLat <= 4.5 + 1e-6, `laju samping ${a.maxLat} m/s`);
+  assert.deepEqual(run().state, a.state);
+});
+
+test('AI: langkah waktu 0 (dua frame berwaktu sama) tidak menghasilkan NaN', () => {
+  const { sim, ai } = straight(9, [{ at: 100, lane: 2, kmh: 200 }]);
+  sim.step(0);
+  assert.ok(Number.isFinite(ai.headingOffset) && Number.isFinite(ai.laneOffset) && Number.isFinite(ai.speedKmh));
+});

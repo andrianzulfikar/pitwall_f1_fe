@@ -104,13 +104,19 @@ export class RaceHud {
   public render(): void {
     const standings = this.sim.getStandings();
     const leader = standings[0];
+    // Pemimpin yang sudah finis masih berjalan; jarak dihitung sampai garis finis saja
+    const leaderProgress = leader.finishedAt ? Math.min(leader.totalProgress, this.sim.totalLaps) : leader.totalProgress;
     const weatherLabel = this.sim.rainActive ? 'Rain' : this.sim.waterPct > 15 ? 'Damp' : 'Clear';
     const scLabel = this.sim.safetyCarActive ? ' · SC' : '';
     this.weatherTrack.innerHTML = `<strong>${weatherLabel}${scLabel}</strong> · ${this.sim.trackTempC.toFixed(1)}°C · Water ${Math.round(this.sim.waterPct)}%`;
 
     this.timingBody.innerHTML = standings
       .map((d, idx) => {
-        const gapSec = idx === 0 ? 'Leader' : `+${((leader.totalProgress - d.totalProgress) * 82).toFixed(1)}s`;
+        const gap =
+          d.finishedAt && leader.finishedAt
+            ? (d.finishedAt - leader.finishedAt) / 1000
+            : Math.max(0, (leaderProgress - d.totalProgress) * 82);
+        const gapSec = idx === 0 ? 'Leader' : `+${gap.toFixed(1)}s`;
         const rowClass = d.isPlayer ? 'timing-row player-row' : 'timing-row';
         return `<div class="${rowClass}">
           <span class="t-pos">${idx + 1}</span>

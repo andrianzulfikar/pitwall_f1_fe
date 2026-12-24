@@ -1,4 +1,4 @@
-export const kAppVersionLabel = 'v0.0.12';
+export const kAppVersionLabel = 'v0.0.13';
 export const kAppEnv = import.meta.env?.MODE === 'production' ? 'prod' : 'local';
 
 /** Jumlah lap balapan: default 5, pilihan sama di menu Single Player & lobi host, dibatasi juga di LobbyFn BE. */
@@ -12,14 +12,21 @@ export function cleanPlayerName(raw: unknown): string {
 }
 
 export type QualityPreset = 'ultra-light' | 'balanced' | 'high';
-export type CameraPreset = 'line' | 'wide' | 'follow' | 'onboard' | 'chase' | 'pit' | 'paddock' | 'circuit';
+export type CameraPreset = 'line' | 'wide' | 'follow' | 'onboard' | 'cockpit' | 'chase' | 'pit' | 'paddock' | 'circuit';
 export type TimeOfDay = 'day' | 'afternoon' | 'night';
+export const TIME_ORDER: TimeOfDay[] = ['day', 'afternoon', 'night'];
+/** Nilai waktu balapan dari localStorage / select; yang tidak dikenal jadi siang. */
+export function parseTimeOfDay(raw: unknown): TimeOfDay {
+  return TIME_ORDER.find((t) => t === raw) ?? 'day';
+}
 
 export interface QualityConfig {
   maxPixelRatio: number;
   antialias: boolean;
   shadows: boolean;
   treeCount: number;
+  /** Baris dinding ban. */
+  tyreRows: number;
 }
 
 export const QUALITY_PRESETS: Record<QualityPreset, QualityConfig> = {
@@ -28,18 +35,21 @@ export const QUALITY_PRESETS: Record<QualityPreset, QualityConfig> = {
     antialias: false,
     shadows: false,
     treeCount: 80,
+    tyreRows: 1,
   },
   balanced: {
     maxPixelRatio: 1.5,
     antialias: true,
     shadows: false,
     treeCount: 160,
+    tyreRows: 2,
   },
   high: {
     maxPixelRatio: 2.0,
     antialias: true,
     shadows: true,
     treeCount: 240,
+    tyreRows: 2,
   },
 };
 
