@@ -2,16 +2,36 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CameraPreset, F1_TEAMS, QUALITY_PRESETS, QualityPreset, TimeOfDay, TYRE_COLORS } from '../core/config';
 
-/** Langit & cahaya per waktu (kering); hujan menggelapkan langit. */
-const TIME_OF_DAY: Record<TimeOfDay, { sky: number; wetSky: number; hemi: number; hemiI: number; sun: number; sunI: number; sunPos: [number, number, number] }> = {
-  day: { sky: 0x8ec5e8, wetSky: 0x475569, hemi: 0xffffff, hemiI: 0.95, sun: 0xfff7ed, sunI: 0.85, sunPos: [60, 110, 50] },
-  afternoon: { sky: 0xf4a261, wetSky: 0x5b4a52, hemi: 0xffd6a5, hemiI: 0.75, sun: 0xff9f5a, sunI: 0.95, sunPos: [140, 35, 20] },
-  night: { sky: 0x0b1020, wetSky: 0x080b14, hemi: 0x8fa8d8, hemiI: 0.42, sun: 0xc7d2fe, sunI: 0.35, sunPos: [-40, 90, -60] },
-};
+/** Setengah lebar area bayangan di sekitar mobil fokus (m) & jarak lampu matahari. */
+const SHADOW_HALF_M = 35;
+const SHADOW_MAP_PX = 2048;
+const SUN_DISTANCE_M = 120;
 /** Kamera third person: jarak di belakang & tinggi di atas mobil (m). */
 const CHASE_BACK_M = 7.5;
 const CHASE_UP_M = 2.6;
 const CHASE_LOOK_AHEAD_M = 8;
+/** Jarak (m) perpindahan dari lajur trek ke jalan pit. */
+const PIT_ENTRY_BLEND_M = 45;
+/** Mundur sedikit saat cepat, dan laju putar kamera mengikuti hidung mobil (per detik). */
+const CHASE_BACK_PER_KMH = 0.012;
+const CHASE_YAW_PER_S = 9;
+/** Kamera onboard: di depan helm & halo, di atas hidung, supaya roda depan terlihat dan tidak ada yang menghalangi. */
+const ONBOARD_FORWARD_M = 0.45;
+const ONBOARD_UP_M = 1.05;
+const ONBOARD_LOOK_AHEAD_M = 18;
+const ONBOARD_LOOK_UP_M = 0.35;
+/** Bodi dekat lensa hanya saat onboard; preset lain butuh near lebih jauh demi presisi depth. */
+const ONBOARD_NEAR_M = 0.2;
+const DEFAULT_NEAR_M = 0.5;
+const COCKPIT_FOV = 62;
+/** Getaran benturan diperkecil di kokpit: interior hanya berjarak setengah meter dari mata. */
+const COCKPIT_SHAKE = 0.12;
+/** Kamera spion di samping sayap belakang (luar ban) supaya bodi sendiri tidak menutupi pandangan. */
+const MIRROR_SIDE_M = 1.45;
+const MIRROR_BACK_M = 2.3;
+/** Bukaan flap DRS (rad) & laju animasinya (~0,15 s). */
+const DRS_OPEN_RAD = 0.65;
+const DRS_RATE = 20;
 /** Setengah lebar (sampai sisi luar roda) & setengah panjang mobil (m): saat mobil terguling/terjungkal,
  * mobil diangkat sebesar proyeksi ini supaya ujung bodi tidak menembus tanah. */
 const CAR_HALF_WIDTH_M = 1.2;
@@ -19,11 +39,25 @@ const CAR_HALF_LENGTH_M = 2.85;
 /** Tinggi mobil sampai sayap belakang (m): saat terbalik, atap/sayap ada di bawah titik putar. */
 const CAR_HEIGHT_M = 1.2;
 import { logger } from '../core/logger';
-import { buildCircuit, BuiltCircuit, drawLivery, liveryFor } from './CircuitBuilder';
+import { drawLivery, FRONT_TYRE_WIDTH_M, liveryFor, tyreRingGeometry, wheelGeometry } from './CarModel';
+import { buildCircuit, BuiltCircuit } from './CircuitBuilder';
 import { CIRCUITS, CircuitId } from './circuits';
+import { autoGearFor, wrapAngle } from './CarPhysics';
+import { Cockpit, COCKPIT_EYE, COCKPIT_MIRROR, COCKPIT_PITCH_RAD } from './Cockpit';
+import { GuideArrows } from './GuideArrows';
 import { pitCarPosition, PIT_QUEUE_M } from './PitBays';
 import { PitCrew } from './PitCrew';
-import { DriverState, RaceSimulation, TyreCompound } from './RaceSimulation';
+import { ATMOSPHERE, createSky } from './Sky';
+import { DriverState, RaceSimulation, TyreCompound, WORLD_SCALE } from './RaceSimulation';
+import { trackHeadings } from './trackLayout';
+
+/** Petak spion di layar (px CSS relatif ke kanvas). */
+interface MirrorRect {
+  left: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
 
 export interface PerfStats {
   fps: number;
@@ -50,9 +84,26 @@ export class SceneManager {
   private timeOfDay: TimeOfDay = 'day';
   private hemiLight!: THREE.HemisphereLight;
   private sunLight!: THREE.DirectionalLight;
+  private readonly sky = createSky();
+  private readonly sunDir = new THREE.Vector3(0, 1, 0);
+  private readonly shadowRight = new THREE.Vector3();
+  private readonly shadowUp = new THREE.Vector3();
+  private readonly _shadowPos = new THREE.Vector3();
+  private shownWet: boolean | null = null;
   private focusDriverId = 1;
   private isTransitioning = false;
   private shakeTimer = 0;
+  private chaseYaw = 0;
+  private chaseId = -1;
+  /** Offset lateral pintu masuk pit terhadap garis tengah trek (m). */
+  private pitEntryLaneOffset = 0;
+  private readonly cockpit = new Cockpit();
+  private readonly cockpitPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), COCKPIT_PITCH_RAD);
+  /** Mobil yang bodinya sedang diganti interior kokpit. */
+  private cockpitCar: THREE.Group | null = null;
+  private readonly guideArrows = new GuideArrows();
+  /** Panah gas/rem di racing line untuk mobil yang difokus; diatur main.ts tiap frame. */
+  public showGuide = false;
   private introActive = false;
   private introElapsed = 0;
   private introDuration = 10;
@@ -75,6 +126,7 @@ export class SceneManager {
   private readonly _sparkDummy = new THREE.Object3D();
   private readonly _scuffColor = new THREE.Color(0x27272a);
   private readonly looseWheelMesh: THREE.Mesh;
+  private readonly looseWheelRing: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
   private readonly looseWheelPos = new THREE.Vector3(0, -100, 0);
   private readonly looseWheelVel = new THREE.Vector3();
   private looseWheelLife = 0;
@@ -114,8 +166,8 @@ export class SceneManager {
     this.onStats = onStats;
     this.onFrame = onFrame;
 
-    this.scene.background = new THREE.Color(0x8ec5e8);
-    this.scene.fog = new THREE.Fog(0x8ec5e8, 1500, 5500);
+    this.scene.fog = new THREE.Fog(0xffffff, 600, 6500);
+    this.scene.add(this.sky.mesh, this.guideArrows.mesh);
 
     this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.5, 6000);
     this.rearCamera = new THREE.PerspectiveCamera(58, 240 / 72, 0.5, 450);
@@ -136,10 +188,10 @@ export class SceneManager {
     });
 
     this.setupLights();
-    this.circuit = buildCircuit(this.currentCircuitId, QUALITY_PRESETS[initialQuality].treeCount);
+    this.circuit = buildCircuit(this.currentCircuitId, QUALITY_PRESETS[initialQuality].treeCount, QUALITY_PRESETS[initialQuality].tyreRows);
     this.syncLiveryNumbers();
     this.simulation.trackHalfWidth = CIRCUITS[this.currentCircuitId].trackWidth * 0.5;
-    this.simulation.worldTrackLengthMeters = Math.max(350, this.circuit.trackCurve.getLength() * 0.65);
+    this.simulation.worldTrackLengthMeters = Math.max(350, this.circuit.trackCurve.getLength() * WORLD_SCALE);
     this.scene.add(this.circuit.group);
     this.buildPitCrew();
 
@@ -158,10 +210,9 @@ export class SceneManager {
     this.sparkMesh.instanceMatrix.needsUpdate = true;
     this.scene.add(this.sparkMesh);
 
-    const looseWheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.38, 10);
-    looseWheelGeo.rotateZ(Math.PI / 2);
-    const looseWheelMat = new THREE.MeshLambertMaterial({ color: 0x111827, flatShading: true });
-    this.looseWheelMesh = new THREE.Mesh(looseWheelGeo, looseWheelMat);
+    this.looseWheelMesh = new THREE.Mesh(wheelGeometry(FRONT_TYRE_WIDTH_M), new THREE.MeshLambertMaterial({ vertexColors: true }));
+    this.looseWheelRing = new THREE.Mesh(tyreRingGeometry(FRONT_TYRE_WIDTH_M), new THREE.MeshLambertMaterial());
+    this.looseWheelMesh.add(this.looseWheelRing);
     this.looseWheelMesh.visible = false;
     this.scene.add(this.looseWheelMesh);
 
@@ -186,16 +237,70 @@ export class SceneManager {
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.maxPixelRatio));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.shadowMap.enabled = cfg.shadows;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     return renderer;
   }
 
   private setupLights(): void {
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x3f7d4d, 0.95);
-    const dir = new THREE.DirectionalLight(0xfff7ed, 0.85);
-    dir.position.set(60, 110, 50);
-    this.scene.add(hemi, dir);
-    this.hemiLight = hemi;
-    this.sunLight = dir;
+    this.hemiLight = new THREE.HemisphereLight();
+    this.sunLight = new THREE.DirectionalLight();
+    const shadow = this.sunLight.shadow;
+    shadow.mapSize.set(SHADOW_MAP_PX, SHADOW_MAP_PX);
+    const cam = shadow.camera;
+    cam.left = cam.bottom = -SHADOW_HALF_M;
+    cam.right = cam.top = SHADOW_HALF_M;
+    cam.near = 10;
+    cam.far = SUN_DISTANCE_M * 2;
+    shadow.bias = -0.0004;
+    shadow.normalBias = 0.05;
+    this.sunLight.castShadow = true;
+    this.scene.add(this.hemiLight, this.sunLight, this.sunLight.target);
+    this.applyAtmosphere(false);
+  }
+
+  /** Langit, kabut, cahaya, dan aspal basah mengikuti waktu & cuaca. */
+  private applyAtmosphere(wet: boolean): void {
+    this.shownWet = wet;
+    const a = ATMOSPHERE[this.timeOfDay][wet ? 'wet' : 'dry'];
+    this.sky.apply(a);
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.setHex(a.horizon);
+    fog.near = a.fogNear;
+    fog.far = a.fogFar;
+    this.hemiLight.color.setHex(a.hemiSky);
+    this.hemiLight.groundColor.setHex(a.hemiGround);
+    this.hemiLight.intensity = a.hemiI;
+    this.sunLight.color.setHex(a.sun);
+    this.sunLight.intensity = a.sunI;
+    this.sunDir.set(...a.sunDir).normalize();
+    this.shadowRight.crossVectors(this._up, this.sunDir).normalize();
+    this.shadowUp.crossVectors(this.sunDir, this.shadowRight);
+    this.sunLight.position.copy(this.sunDir).multiplyScalar(SUN_DISTANCE_M).add(this.sunLight.target.position);
+    this.applyNight();
+  }
+
+  private applyNight(): void {
+    this.circuit?.night.set(this.timeOfDay === 'night', this.shownWet === true);
+  }
+
+  private applyWetRoad(): void {
+    this.circuit?.asphaltMat.color.setHex(this.shownWet ? 0xe4ddd4 : 0xffffff);
+  }
+
+  /** Area bayangan mengikuti mobil fokus, digeser per texel supaya tepinya tidak berkedip. */
+  private followShadow(): void {
+    if (!this.renderer.shadowMap.enabled) return;
+    const car = this.circuit.cars.find((c) => c.id === this.focusDriverId) ?? this.circuit.cars[0];
+    const texel = (SHADOW_HALF_M * 2) / SHADOW_MAP_PX;
+    const p = this._shadowPos.copy(car.mesh.position);
+    const r = p.dot(this.shadowRight);
+    const u = p.dot(this.shadowUp);
+    p.addScaledVector(this.shadowRight, Math.round(r / texel) * texel - r);
+    p.addScaledVector(this.shadowUp, Math.round(u / texel) * texel - u);
+    this.sunLight.target.position.copy(p);
+    this.sunLight.position.copy(this.sunDir).multiplyScalar(SUN_DISTANCE_M).add(p);
   }
 
   /** Nomor di livery mengikuti nomor pembalap di simulasi. */
@@ -243,26 +348,35 @@ export class SceneManager {
     for (let i = 0; i < count; i++) {
       out[i] = Math.max(0.2, this.circuit.trackCurve.getPointAt(i / count, this._pos).y);
     }
+    // Sirkuit perbukitan: tanah ikut naik, jadi bukan jembatan (tanpa pagar & tanpa jatuh)
+    if (CIRCUITS[this.currentCircuitId].hills) out.fill(0.2);
     return out;
   }
 
   /** Kirim kelengkungan & elevasi trek + posisi pintu masuk/keluar pit lane (dari geometri asli) ke simulasi. */
   private applyTrackGeometryToSim(): void {
     this.simulation.setTrackCurvature(this.computeTrackCurvature());
+    this.simulation.setTrackHeading(trackHeadings(this.circuit.trackCurve));
     this.simulation.setTrackElevation(this.computeTrackElevation());
+    this.simulation.setRunoff(this.circuit.runoff);
+    this.guideArrows.setTrack(this.circuit.trackCurve, (t) => this.simulation.guideLane(t));
     const pit = this.circuit.pitCurve;
     this.simulation.pitEntryT = this.closestTrackT(pit.getPointAt(0));
     this.simulation.pitExitT = this.closestTrackT(pit.getPointAt(1));
-    // Offset lateral ujung pit lane: mobil masuk trek tepat di posisi itu, bukan di tengah jalan
-    const exitPt = pit.getPointAt(1);
-    this.circuit.trackCurve.getPointAt(this.simulation.pitExitT, this._pos);
-    this.circuit.trackCurve.getTangentAt(this.simulation.pitExitT, this._tangent).normalize();
-    this._right.crossVectors(this._tangent, this._up).normalize();
-    this.simulation.pitExitLaneOffset = exitPt.sub(this._pos).dot(this._right);
-    // Skala jarak sama dengan worldTrackLengthMeters (0.65 × panjang dunia)
-    this.simulation.pitLaneLengthMeters = pit.getLength() * 0.65;
+    // Offset lateral ujung pit lane: mobil masuk & keluar trek tepat di posisi itu, bukan di tengah jalan
+    this.simulation.pitExitLaneOffset = this.laneOffsetOf(pit.getPointAt(1), this.simulation.pitExitT);
+    this.pitEntryLaneOffset = this.laneOffsetOf(pit.getPointAt(0), this.simulation.pitEntryT);
+    // Skala jarak sama dengan worldTrackLengthMeters (WORLD_SCALE × panjang dunia)
+    this.simulation.pitLaneLengthMeters = pit.getLength() * WORLD_SCALE;
     this.simulation.pitBoxTs = this.circuit.pitLayout.bays.map((b) => b.boxT);
     this.simulation.pitQueueT = PIT_QUEUE_M / this.circuit.pitLayout.lengthM;
+  }
+
+  private laneOffsetOf(point: THREE.Vector3, trackT: number): number {
+    this.circuit.trackCurve.getPointAt(trackT, this._pos);
+    this.circuit.trackCurve.getTangentAt(trackT, this._tangent).normalize();
+    this._right.crossVectors(this._tangent, this._up).normalize();
+    return point.sub(this._pos).dot(this._right);
   }
 
   private closestTrackT(p: THREE.Vector3): number {
@@ -306,13 +420,15 @@ export class SceneManager {
       item.dispose();
     }
     this.currentCircuitId = circuitId;
-    this.circuit = buildCircuit(circuitId, QUALITY_PRESETS[this.quality].treeCount);
+    this.circuit = buildCircuit(circuitId, QUALITY_PRESETS[this.quality].treeCount, QUALITY_PRESETS[this.quality].tyreRows);
     this.syncLiveryNumbers();
     this.scene.add(this.circuit.group);
+    this.applyWetRoad();
+    this.applyNight();
     this.buildPitCrew();
     this.simulation.circuitLengthMeters = CIRCUITS[circuitId].lengthMeters;
     this.simulation.trackHalfWidth = CIRCUITS[circuitId].trackWidth * 0.5;
-    this.simulation.worldTrackLengthMeters = Math.max(350, this.circuit.trackCurve.getLength() * 0.65);
+    this.simulation.worldTrackLengthMeters = Math.max(350, this.circuit.trackCurve.getLength() * WORLD_SCALE);
     this.applyTrackGeometryToSim();
     this.simulation.reset();
     this.setCameraPreset(this.currentPreset);
@@ -349,23 +465,20 @@ export class SceneManager {
 
   public setTimeOfDay(tod: TimeOfDay): void {
     this.timeOfDay = tod;
-    const cfg = TIME_OF_DAY[tod];
-    this.hemiLight.color.setHex(cfg.hemi);
-    this.hemiLight.intensity = cfg.hemiI;
-    this.sunLight.color.setHex(cfg.sun);
-    this.sunLight.intensity = cfg.sunI;
-    this.sunLight.position.set(...cfg.sunPos);
+    this.applyAtmosphere(this.shownWet === true);
   }
 
   public setCameraPreset(preset: CameraPreset): void {
     this.currentPreset = preset;
     this.hasFollowPos = false;
-    const targetFov = preset === 'onboard' ? 65 : 48;
+    const targetFov = preset === 'onboard' ? 65 : preset === 'cockpit' ? COCKPIT_FOV : 48;
     if (this.camera.fov !== targetFov) {
       this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();
     }
-    if (preset === 'onboard' || preset === 'chase') {
+    const isInCar = preset === 'onboard' || preset === 'cockpit';
+    this.setNear(isInCar ? ONBOARD_NEAR_M : DEFAULT_NEAR_M);
+    if (isInCar || preset === 'chase') {
       this.isTransitioning = false;
       return;
     }
@@ -384,7 +497,7 @@ export class SceneManager {
     if (preset === 'circuit') {
       const { centerX, centerZ, span } = this.circuit.bounds;
       this._camTargetLook.set(centerX, 0, centerZ);
-      this._camTargetPos.set(centerX, span * 0.82, centerZ + span * 0.65);
+      this._camTargetPos.set(centerX, span * 1.0, centerZ + span * 0.75);
       this.isTransitioning = true;
       return;
     }
@@ -404,6 +517,12 @@ export class SceneManager {
     this._camTargetPos.set(camCfg.pos[0], camCfg.pos[1], camCfg.pos[2]);
     this._camTargetLook.set(camCfg.target[0], camCfg.target[1], camCfg.target[2]);
     this.isTransitioning = true;
+  }
+
+  private setNear(near: number): void {
+    if (this.camera.near === near) return;
+    this.camera.near = near;
+    this.camera.updateProjectionMatrix();
   }
 
   public adjustZoom(delta: number): number {
@@ -433,6 +552,14 @@ export class SceneManager {
     this.quality = preset;
     const cfg = QUALITY_PRESETS[preset];
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.maxPixelRatio));
+    if (this.renderer.shadowMap.enabled !== cfg.shadows) {
+      this.renderer.shadowMap.enabled = cfg.shadows;
+      // Shader perlu dikompilasi ulang saat bayangan dinyalakan/dimatikan
+      this.scene.traverse((o) => {
+        const mat = (o as THREE.Mesh).material;
+        for (const m of Array.isArray(mat) ? mat : mat ? [mat] : []) m.needsUpdate = true;
+      });
+    }
     logger.info('Quality preset changed', { quality: preset });
   }
 
@@ -480,9 +607,12 @@ export class SceneManager {
         this.looseWheelMesh.rotation.z += 7 * dt;
         if (this.looseWheelLife <= 0) this.looseWheelMesh.visible = false;
       }
+      this.updateGuide();
+      this.updateCockpit();
       this.updateCamera(dt);
+      this.followShadow();
       this.renderer.render(this.scene, this.camera);
-      if (this.currentPreset === 'onboard') {
+      if (this.currentPreset === 'onboard' || this.cockpitCar) {
         this.renderRearMirror3D();
       }
 
@@ -522,13 +652,12 @@ export class SceneManager {
 
     // Sinkronisasi visual cuaca basah & langit mendung
     const isWet = this.simulation.waterPct > 20;
-    const tod = TIME_OF_DAY[this.timeOfDay];
-    const skyHex = isWet ? tod.wetSky : tod.sky;
-    (this.scene.background as THREE.Color).setHex(skyHex);
-    if (this.scene.fog instanceof THREE.Fog) {
-      this.scene.fog.color.setHex(skyHex);
+    if (isWet !== this.shownWet) {
+      this.applyAtmosphere(isWet);
+      this.applyWetRoad();
     }
-    this.circuit.asphaltMat.color.setHex(isWet ? 0x161b24 : 0x2b3240);
+    const startLights = this.circuit.group.userData.startLightMat as THREE.MeshBasicMaterial | undefined;
+    startLights?.color.setHex(this.simulation.racePhase === 'countdown' ? 0xff2a1f : 0x10d981);
 
     // Safety Car
     this.circuit.safetyCar.visible = this.simulation.safetyCarActive;
@@ -556,6 +685,12 @@ export class SceneManager {
         pitCarPosition(pitCurve, pitLayout, driver.teamIndex, driver.pitT - eps, this._pos);
         pitCarPosition(pitCurve, pitLayout, driver.teamIndex, driver.pitT + eps, this._tangent).sub(this._pos).normalize();
         pitCarPosition(pitCurve, pitLayout, driver.teamIndex, driver.pitT, this._pos);
+        // Dari lajur terakhir di trek bergeser halus ke jalan pit, bukan melompat
+        if (driver.pitState === 'pit_in') {
+          const fade = Math.max(0, 1 - (driver.pitT * pitLayout.lengthM) / PIT_ENTRY_BLEND_M);
+          this._right.crossVectors(this._tangent, this._up).normalize();
+          this._pos.addScaledVector(this._right, (driver.laneOffset - this.pitEntryLaneOffset) * fade * fade * (3 - 2 * fade));
+        }
         // Diangkat jack kru pit saat diservis di box
         const jackLift = crewServing && driver.pitState === 'pit_box' ? PitCrew.liftMeters(crewFrame) : 0;
         car.mesh.position.set(this._pos.x, Math.max(0.2, this._pos.y) + jackLift, this._pos.z);
@@ -575,15 +710,28 @@ export class SceneManager {
 
       this._lookTarget.copy(car.mesh.position).sub(this._tangent);
       car.mesh.lookAt(this._lookTarget);
+      // Arah hidung di dunia untuk kamera (tanpa getaran benturan)
+      car.mesh.userData.heading = Math.atan2(this._tangent.x, this._tangent.z) + (driver.pitState === 'track' ? driver.headingOffset : 0);
       const totalYaw = driver.headingOffset + driver.spinAngle;
       if (Math.abs(totalYaw) > 0.001) {
         car.mesh.rotateY(totalYaw);
       }
-      if (Math.abs(driver.pitchAngle) > 0.001) {
-        car.mesh.rotateX(driver.pitchAngle);
+      // Dive/squat & roll bodi dari gaya g (mobil manual), ditambahkan ke efek tabrakan
+      const sim = this.simulation;
+      const isManual = sim.manualDriveEnabled && driver.id === sim.manualDriverId && sim.car.id === driver.id && driver.pitState === 'track';
+      const pitch = driver.pitchAngle + (isManual ? sim.car.pitch : 0);
+      const roll = driver.rollAngle + (isManual ? sim.car.roll : 0);
+      if (Math.abs(pitch) > 0.001) {
+        car.mesh.rotateX(pitch);
       }
-      if (Math.abs(driver.rollAngle) > 0.001) {
-        car.mesh.rotateZ(driver.rollAngle);
+      if (Math.abs(roll) > 0.001) {
+        car.mesh.rotateZ(roll);
+      }
+
+      const drsFlap = car.mesh.userData.drsFlap as THREE.Object3D | undefined;
+      if (drsFlap) {
+        const target = isManual && sim.car.drs ? DRS_OPEN_RAD : 0;
+        drsFlap.rotation.x += (target - drsFlap.rotation.x) * Math.min(1, dt * DRS_RATE);
       }
 
       // Visual kerusakan: bodi lecet menggelap, roda yang lepas hilang & terlempar, sasis miring
@@ -610,6 +758,7 @@ export class SceneManager {
           (Math.random() - 0.5) * 14
         );
         this.looseWheelLife = 2.6;
+        this.looseWheelRing.material.color.setHex(TYRE_COLORS[driver.tyreCompound]);
         this.looseWheelMesh.visible = true;
       }
       this.prevDetachedState.set(driver.id, driver.detachedWheel);
@@ -673,8 +822,8 @@ export class SceneManager {
       }
       const pivots = car.mesh.userData.frontPivots as THREE.Group[] | undefined;
       if (pivots) {
-        const isManual = this.simulation.manualDriveEnabled && driver.id === this.simulation.manualDriverId;
-        const targetSteer = isManual && driver.pitState === 'track' ? -this.simulation.manualSteer * 0.42 : 0;
+        // Sudut setir asli, dilebihkan supaya terlihat
+        const targetSteer = isManual ? Math.max(-0.42, Math.min(0.42, sim.car.delta * 2.5)) : 0;
         for (const pv of pivots) {
           pv.rotation.y += (targetSteer - pv.rotation.y) * Math.min(1, dt * 14);
         }
@@ -714,35 +863,37 @@ export class SceneManager {
 
   private renderRearMirror3D(): void {
     const car = this.circuit.cars.find((c) => c.id === this.focusDriverId) ?? this.circuit.cars[0];
-    const driver = this.simulation.drivers.find((d) => d.id === car.id);
-    const t = driver?.trackT ?? 0;
-    this.circuit.trackCurve.getTangentAt(t, this._tangent).normalize();
+    const heading: number = car.mesh.userData.heading ?? 0;
+    this._tangent.set(Math.sin(heading), 0, Math.cos(heading));
     this._right.crossVectors(this._tangent, this._up).normalize();
 
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.renderer.setScissorTest(true);
 
-    const renderSlot = (elId: string, sideSign: -1 | 1): void => {
+    const canvasBox = this.canvas.getBoundingClientRect();
+    /** Bingkai spion di HUD; gambar hanya di dalamnya (tanpa border) supaya tidak menimpa garis bingkai. */
+    const hudRect = (elId: string): MirrorRect | null => {
       const el = document.getElementById(elId);
-      if (!el) return;
+      if (!el) return null;
       const box = el.getBoundingClientRect();
-      const canvasBox = this.canvas.getBoundingClientRect();
-      // Gambar hanya di dalam bingkai (tanpa border), relatif ke kanvas, supaya tidak menimpa garis bingkai
-      const rect = {
+      return {
         left: box.left - canvasBox.left + el.clientLeft,
         bottom: box.top - canvasBox.top + el.clientTop + el.clientHeight,
         width: el.clientWidth,
         height: el.clientHeight,
       };
-      if (rect.width <= 0 || rect.height <= 0) return;
+    };
+
+    const renderSlot = (rect: MirrorRect | null, sideSign: -1 | 1): void => {
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
 
       this.rearCamera.aspect = rect.width / rect.height;
       this.rearCamera.updateProjectionMatrix();
       this.rearCamera.position.set(
-        car.mesh.position.x + this._right.x * sideSign * 1.15 - this._tangent.x * 0.6,
+        car.mesh.position.x + this._right.x * sideSign * MIRROR_SIDE_M - this._tangent.x * MIRROR_BACK_M,
         car.mesh.position.y + 1.15,
-        car.mesh.position.z + this._right.z * sideSign * 1.15 - this._tangent.z * 0.6
+        car.mesh.position.z + this._right.z * sideSign * MIRROR_SIDE_M - this._tangent.z * MIRROR_BACK_M
       );
       this.rearCamera.lookAt(
         car.mesh.position.x - this._tangent.x * 34 + this._right.x * sideSign * 5.5,
@@ -761,11 +912,57 @@ export class SceneManager {
       this.renderer.render(this.scene, this.rearCamera);
     };
 
-    renderSlot('rearMirrorLeft', -1);
-    renderSlot('rearMirrorRight', 1);
+    const inCockpit = this.cockpitCar !== null;
+    renderSlot(inCockpit ? this.cockpitMirrorRect(car.mesh, -1, canvasBox) : hudRect('rearMirrorLeft'), -1);
+    renderSlot(inCockpit ? this.cockpitMirrorRect(car.mesh, 1, canvasBox) : hudRect('rearMirrorRight'), 1);
 
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, w, h);
+  }
+
+  /** Letak kaca spion kokpit di layar (px); kamera menempel di mobil, jadi kacanya selalu tegak lurus layar. */
+  private cockpitMirrorRect(car: THREE.Group, side: -1 | 1, canvas: DOMRect): MirrorRect {
+    const { x0, x1, y0, y1, z } = COCKPIT_MIRROR;
+    this._pos.set(side * (side > 0 ? x0 : x1), y1, z).applyMatrix4(car.matrixWorld).project(this.camera);
+    this._delta.set(side * (side > 0 ? x1 : x0), y0, z).applyMatrix4(car.matrixWorld).project(this.camera);
+    const left = ((this._pos.x + 1) / 2) * canvas.width;
+    const top = ((1 - this._pos.y) / 2) * canvas.height;
+    const bottom = ((1 - this._delta.y) / 2) * canvas.height;
+    return { left, bottom, width: ((this._delta.x + 1) / 2) * canvas.width - left, height: bottom - top };
+  }
+
+  private updateGuide(): void {
+    const d = this.simulation.drivers.find((x) => x.id === this.focusDriverId);
+    this.guideArrows.mesh.visible = this.showGuide && !this.introActive && d !== undefined;
+    if (d && this.guideArrows.mesh.visible) {
+      this.guideArrows.update(d.trackT, d.speedKmh / 3.6, (t) => this.simulation.guideSpeed(d, t));
+    }
+  }
+
+  /** Pasang interior ke mobil fokus saat kamera kokpit aktif, kembalikan bodinya saat tidak. */
+  private updateCockpit(): void {
+    const active = this.currentPreset === 'cockpit' && !this.introActive;
+    const car = active ? (this.circuit.cars.find((c) => c.id === this.focusDriverId) ?? this.circuit.cars[0]) : null;
+    if ((car?.mesh ?? null) !== this.cockpitCar) {
+      const setShell = (mesh: THREE.Group | null, visible: boolean) => {
+        for (const part of (mesh?.userData.shell ?? []) as THREE.Mesh[]) part.visible = visible;
+      };
+      setShell(this.cockpitCar, true);
+      this.cockpit.group.removeFromParent();
+      this.cockpitCar = car?.mesh ?? null;
+      setShell(this.cockpitCar, false);
+      if (this.cockpitCar) this.cockpit.attach(this.cockpitCar);
+    }
+    const d = car && this.simulation.drivers.find((x) => x.id === car.id);
+    if (!d) return;
+    const phys = this.simulation.car;
+    const live = phys.id === d.id && d.pitState === 'track';
+    this.cockpit.update(live ? phys.steer : 0, {
+      speedKmh: d.speedKmh,
+      gear: live && phys.reverse ? 'R' : String(live ? phys.gear : autoGearFor(d.speedKmh)),
+      rpm: live ? phys.rpm : 0,
+      ersPct: d.ersBattery,
+    });
   }
 
   private updateCamera(dt: number): void {
@@ -779,9 +976,9 @@ export class SceneManager {
       const t = driver?.trackT ?? 0;
       this.circuit.trackCurve.getTangentAt(t, this._tangent).normalize();
 
-      const onboardX = car.mesh.position.x - this._tangent.x * 0.85;
-      const onboardY = car.mesh.position.y + 1.48;
-      const onboardZ = car.mesh.position.z - this._tangent.z * 0.85;
+      const onboardX = car.mesh.position.x + this._tangent.x * ONBOARD_FORWARD_M;
+      const onboardY = car.mesh.position.y + ONBOARD_UP_M;
+      const onboardZ = car.mesh.position.z + this._tangent.z * ONBOARD_FORWARD_M;
 
       const birdX = car.mesh.position.x + Math.sin(p * Math.PI) * 38;
       const birdY = car.mesh.position.y + 145;
@@ -798,11 +995,12 @@ export class SceneManager {
         this.camera.updateProjectionMatrix();
       }
       this.controls.target.set(
-        car.mesh.position.x + this._tangent.x * (18 * ease),
-        car.mesh.position.y + 0.35 * ease,
-        car.mesh.position.z + this._tangent.z * (18 * ease)
+        car.mesh.position.x + this._tangent.x * (ONBOARD_LOOK_AHEAD_M * ease),
+        car.mesh.position.y + ONBOARD_LOOK_UP_M * ease,
+        car.mesh.position.z + this._tangent.z * (ONBOARD_LOOK_AHEAD_M * ease)
       );
-      this.controls.update();
+      // lookAt, bukan controls.update(): batas maxPolarAngle akan mengangkat kamera onboard
+      this.camera.lookAt(this.controls.target);
 
       if (p >= 1) {
         this.introActive = false;
@@ -821,52 +1019,65 @@ export class SceneManager {
 
     if (this.currentPreset === 'chase') {
       const car = this.circuit.cars.find((c) => c.id === this.focusDriverId) ?? this.circuit.cars[0];
-      const driver = this.simulation.drivers.find((d) => d.id === car.id);
-      this.circuit.trackCurve.getTangentAt(driver?.trackT ?? 0, this._tangent).normalize();
-      // Ikuti arah hidung mobil (heading), dihaluskan supaya tidak goyang
-      const yaw = (driver?.headingOffset ?? 0) * 0.7;
-      const dirX = this._tangent.x * Math.cos(yaw) + this._tangent.z * Math.sin(yaw);
-      const dirZ = -this._tangent.x * Math.sin(yaw) + this._tangent.z * Math.cos(yaw);
-      const k = Math.min(1, dt * 8);
-      this.camera.position.x += (car.mesh.position.x - dirX * CHASE_BACK_M - this.camera.position.x) * k + sx;
-      this.camera.position.y += (car.mesh.position.y + CHASE_UP_M - this.camera.position.y) * k + sy;
-      this.camera.position.z += (car.mesh.position.z - dirZ * CHASE_BACK_M - this.camera.position.z) * k;
+      const heading: number = car.mesh.userData.heading ?? 0;
+      // Satu putaran halus mengikuti hidung mobil; jarak tetap, jadi kamera tidak mengayun ke luar lalu kembali
+      this.chaseYaw = this.chaseId === car.id
+        ? this.chaseYaw + wrapAngle(heading - this.chaseYaw) * (1 - Math.exp(-CHASE_YAW_PER_S * dt))
+        : heading;
+      this.chaseId = car.id;
+      const dirX = Math.sin(this.chaseYaw);
+      const dirZ = Math.cos(this.chaseYaw);
+      const back = CHASE_BACK_M + CHASE_BACK_PER_KMH * (this.simulation.drivers.find((d) => d.id === car.id)?.speedKmh ?? 0);
+      this.camera.position.set(
+        car.mesh.position.x - dirX * back + sx,
+        car.mesh.position.y + CHASE_UP_M + sy,
+        car.mesh.position.z - dirZ * back
+      );
       this.controls.target.set(
         car.mesh.position.x + dirX * CHASE_LOOK_AHEAD_M,
         car.mesh.position.y + 0.8,
         car.mesh.position.z + dirZ * CHASE_LOOK_AHEAD_M
       );
-      this.controls.update();
+      this.camera.lookAt(this.controls.target);
       return;
     }
 
     if (this.currentPreset === 'onboard') {
       const car = this.circuit.cars.find((c) => c.id === this.focusDriverId) ?? this.circuit.cars[0];
       const driver = this.simulation.drivers.find((d) => d.id === car.id);
-      const t = driver?.trackT ?? 0;
       const spd = driver?.speedKmh ?? 0;
       const targetFov = 65 + (Math.min(330, spd) / 330) * 17;
       if (Math.abs(this.camera.fov - targetFov) > 0.15) {
         this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
         this.camera.updateProjectionMatrix();
       }
-      this.circuit.trackCurve.getTangentAt(t, this._tangent).normalize();
-      const headYaw = (driver?.headingOffset ?? 0) * 0.5;
-      const cosY = Math.cos(headYaw);
-      const sinY = Math.sin(headYaw);
-      const lookDirX = this._tangent.x * cosY + this._tangent.z * sinY;
-      const lookDirZ = -this._tangent.x * sinY + this._tangent.z * cosY;
+      // Kamera menempel di mobil: posisi & pandangan memakai arah hidung yang sama
+      const heading: number = car.mesh.userData.heading ?? 0;
+      const dirX = Math.sin(heading);
+      const dirZ = Math.cos(heading);
       this.camera.position.set(
-        car.mesh.position.x - lookDirX * 0.85 + sx,
-        car.mesh.position.y + 1.48 + sy,
-        car.mesh.position.z - lookDirZ * 0.85
+        car.mesh.position.x + dirX * ONBOARD_FORWARD_M + sx,
+        car.mesh.position.y + ONBOARD_UP_M + sy,
+        car.mesh.position.z + dirZ * ONBOARD_FORWARD_M
       );
       this.controls.target.set(
-        car.mesh.position.x + lookDirX * 18,
-        car.mesh.position.y + 0.35,
-        car.mesh.position.z + lookDirZ * 18
+        car.mesh.position.x + dirX * ONBOARD_LOOK_AHEAD_M,
+        car.mesh.position.y + ONBOARD_LOOK_UP_M,
+        car.mesh.position.z + dirZ * ONBOARD_LOOK_AHEAD_M
       );
-      this.controls.update();
+      this.camera.lookAt(this.controls.target);
+      return;
+    }
+
+    if (this.cockpitCar) {
+      // Kaku di dalam mobil, jadi ikut angguk dan miring bodi
+      const mesh = this.cockpitCar;
+      mesh.updateMatrixWorld();
+      this.camera.position.set(...COCKPIT_EYE).applyMatrix4(mesh.matrixWorld);
+      this.camera.position.x += sx * COCKPIT_SHAKE;
+      this.camera.position.y += sy * COCKPIT_SHAKE;
+      this.camera.quaternion.copy(mesh.quaternion).multiply(this.cockpitPitch);
+      this.camera.updateMatrixWorld();
       return;
     }
 
@@ -896,8 +1107,8 @@ export class SceneManager {
     this.controls.update();
   }
 
-  public getTrackOutline2D(segments = 80): Array<{ x: number; z: number }> {
-    const pts = this.circuit.trackCurve.getPoints(segments);
+  public getTrackOutline2D(segments = 240): Array<{ x: number; z: number }> {
+    const pts = this.circuit.trackCurve.getSpacedPoints(segments);
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
@@ -922,10 +1133,17 @@ export class SceneManager {
     window.removeEventListener('resize', this.handleResize);
     document.removeEventListener('visibilitychange', this.handleVisibility);
     this.controls.dispose();
+    this.sky.dispose();
+    this.cockpit.dispose();
+    this.guideArrows.dispose();
     this.sparkMesh.geometry.dispose();
     (this.sparkMesh.material as THREE.Material).dispose();
     for (const item of this.circuit.disposables) {
       item.dispose();
+    }
+    for (const mesh of [this.looseWheelMesh, this.looseWheelRing]) {
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
     }
     this.renderer.dispose();
     logger.info('SceneManager disposed');

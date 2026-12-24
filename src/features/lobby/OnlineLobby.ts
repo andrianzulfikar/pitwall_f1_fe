@@ -12,7 +12,7 @@ export interface OnlineLobbyCallbacks {
     createNew?: boolean;
     totalLaps?: number;
   }) => Promise<string | null>;
-  onHttpRoomEnter?: (roomCode: string, circuitId: CircuitId, totalLaps: number) => void;
+  onHttpRoomEnter?: (roomCode: string, circuitId: CircuitId, totalLaps: number, spectating: boolean) => void;
   onNameChange?: (name: string) => void;
   onLeaveRace: () => void;
   getCurrentCircuit: () => CircuitId;
@@ -27,6 +27,7 @@ const CIRCUITS: Array<{ id: CircuitId; label: string }> = [
   { id: 'silverstone', label: 'Silverstone' },
   { id: 'spa', label: 'Spa' },
   { id: 'suzuka', label: 'Suzuka' },
+  { id: 'redbullring', label: 'Red Bull Ring' },
 ];
 
 function generateRoomCode(): string {
@@ -61,6 +62,9 @@ export class OnlineLobby {
   /** Lap room aktif: pilihan host, atau lap room yang kita masuki sebagai tamu. */
   private activeLaps = DEFAULT_TOTAL_LAPS;
   private feedbackMsg = '';
+  /** Kode room dari link undangan yang menunggu daftar room pertama dari server. */
+  private linkRoomId = '';
+  private roomsReceived = false;
   private pendingInvite: LobbyInvite | null = null;
   private playerName: string;
 
@@ -91,6 +95,7 @@ export class OnlineLobby {
   }
 
   public close(): void {
+    this.linkRoomId = '';
     this.overlay.classList.add('hidden');
   }
 
@@ -107,7 +112,9 @@ export class OnlineLobby {
         onState: (users, rooms) => {
           this.users = users;
           this.rooms = rooms;
+          this.roomsReceived = true;
           this.lobbyStatus = 'connected';
+          if (this.linkRoomId) this.joinLinkRoom();
           // Auto-start guest ketika host menekan 'Mulai Balapan'
           if (this.mp.isHttpLobbyMode() && this.activeRoomCode && !this.raceLaunched && !this.isRoomHost) {
             const myRoom = rooms.find((r) => r.roomCode === this.activeRoomCode);
@@ -147,15 +154,15 @@ export class OnlineLobby {
     const params = new URLSearchParams(window.location.search);
     const roomId = params.get('room');
     const circuit = params.get('circuit') as CircuitId | null;
-    const laps = Number(params.get('laps'));
     if (!roomId) return;
-    // Disimpan lokal: open() mengembalikan activeLaps dan activeCircuit ke default sebelum daftar room diterima
-    const linkLaps = LAP_OPTIONS.includes(laps as (typeof LAP_OPTIONS)[number]) ? laps : DEFAULT_TOTAL_LAPS;
+    // Disimpan lokal: open() mengembalikan activeCircuit ke default
     const linkCircuit = CIRCUITS.find((c) => c.id === circuit)?.id;
     void this.open().then(async () => {
       if (linkCircuit) this.activeCircuit = linkCircuit;
       if (this.mp.isHttpLobbyMode()) {
-        this.enterHttpRoom(roomId, roomId, this.activeCircuit, 2, true, this.lapsOf(roomId, linkLaps));
+        this.linkRoomId = roomId;
+        // Polling pertama gagal (sinyal lemah): onState melanjutkan begitu daftar room tiba
+        if (this.roomsReceived) this.joinLinkRoom();
         return;
       }
       const joined = await this.cb.onCreateOrJoin({
@@ -170,18 +177,34 @@ export class OnlineLobby {
     });
   }
 
-  private enterHttpRoom(roomCode: string, roomId: string, circuitId: CircuitId, players: number, started: boolean, totalLaps: number): void {
+  private joinLinkRoom(): void {
+    const roomId = this.linkRoomId;
+    this.linkRoomId = '';
+    const room = this.rooms.find((r) => r.roomId === roomId);
+    if (!room) {
+      this.feedbackMsg = t('Kode room "{code}" tidak ditemukan.', { code: roomId });
+      this.patchDynamicSections();
+      return;
+    }
+    // Sama seperti Join: menunggu host, atau langsung masuk bila balapan sudah dimulai
+    this.waitInHttpRoom(room.roomCode, room.roomId, room.circuitId as CircuitId, room.players, false);
+  }
+
+  private enterHttpRoom(roomCode: string, roomId: string, circuitId: CircuitId, players: number, started: boolean, totalLaps: number, spectating = false): void {
+    this.isRoomHost = this.isRoomHost && this.activeRoomCode === roomCode;
     this.activeRoomCode = roomCode;
     this.activeRoomId = roomId;
     this.activeCircuit = circuitId;
     this.activeLaps = totalLaps;
-    this.mp.registerHostedRoom(roomCode, roomId, circuitId, players, started, totalLaps);
+    // Tamu tidak menulis data room: room dan waktu start milik host
+    if (this.isRoomHost) this.mp.registerHostedRoom(roomCode, roomId, circuitId, players, started, totalLaps);
+    else this.mp.markJoinedRoom(roomCode, roomId, circuitId);
     const select = document.getElementById('circuitSelect') as HTMLSelectElement | null;
     if (select && select.value !== circuitId) {
       select.value = circuitId;
       select.dispatchEvent(new Event('change'));
     }
-    this.cb.onHttpRoomEnter?.(roomCode, circuitId, totalLaps);
+    this.cb.onHttpRoomEnter?.(roomCode, circuitId, totalLaps, spectating);
     this.close();
   }
 
@@ -191,6 +214,7 @@ export class OnlineLobby {
     this.activeCircuit = circuitId;
     this.isRoomHost = asHost;
     this.raceLaunched = false;
+    this.linkRoomId = '';
 
     const existing = this.rooms.find((r) => r.roomCode === roomCode);
     if (!asHost) this.activeLaps = this.lapsOf(roomCode);
@@ -239,7 +263,6 @@ export class OnlineLobby {
     const url = new URL(window.location.href);
     url.searchParams.set('room', this.activeRoomId);
     url.searchParams.set('circuit', this.activeCircuit);
-    url.searchParams.set('laps', String(this.activeLaps));
     return url.toString();
   }
 
@@ -454,7 +477,9 @@ export class OnlineLobby {
         const roomId = btn.dataset.specRoom;
         const circuitId = (btn.dataset.specCircuit as CircuitId) || 'monza';
         if (this.mp.isHttpLobbyMode()) {
-          this.enterHttpRoom(roomId, roomId, circuitId, 2, true, this.lapsOf(roomId));
+          // Sudah masuk sebagai penonton: polling lobi tidak boleh memasukkannya lagi sebagai pemain
+          this.raceLaunched = true;
+          this.enterHttpRoom(roomId, roomId, circuitId, 2, true, this.lapsOf(roomId), true);
           return;
         }
         const joined = await this.cb.onCreateOrJoin({ mode: 'spectator', roomId, circuitId });

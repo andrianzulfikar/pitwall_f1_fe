@@ -34,11 +34,10 @@ const STRAIGHT_GUARD_M = 12;
 
 /** Kurva jalan pit: keluar dari trek, ruas lurus di depan gedung tim, lalu menyatu lagi ke trek. */
 export function buildPitCurve(
-  data: Pick<CircuitConfig, 'pitSpline' | 'trackWidth'>,
-  pitScale: number
+  data: Pick<CircuitConfig, 'pitSpline' | 'trackWidth'>
 ): { curve: THREE.CatmullRomCurve3; straightStart: THREE.Vector3; straightEnd: THREE.Vector3 } {
   const [entry, straightStart, straightEnd, exit] = data.pitSpline.map(
-    ([x, y, z]) => new THREE.Vector3(x * pitScale, y * 2.5, (z - 20) * 1.3 + 20)
+    ([x, y, z]) => new THREE.Vector3(x, y * 2.5, z)
   );
   // Ujung masuk & keluar menyatu di lajur sisi pit, sejajar trek (arah mobil tidak berubah saat pindah jalur)
   const mergeZ = 20 + data.trackWidth * 0.5 - 3;

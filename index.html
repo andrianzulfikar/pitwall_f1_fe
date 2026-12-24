@@ -22,6 +22,7 @@
           <option value="silverstone">Silverstone</option>
           <option value="spa">Spa</option>
           <option value="suzuka">Suzuka (Bridge)</option>
+          <option value="redbullring">Red Bull Ring (Austria)</option>
         </select>
         <span class="lap-pill" id="lapBadge">LAP 1 / 5</span>
         <button class="icon-btn" id="restartBtn" title="Mulai ulang balapan dari lampu start">Restart</button>
@@ -39,11 +40,13 @@
           <option value="wide" selected>Wide</option>
           <option value="follow">Follow</option>
           <option value="onboard">Onboard</option>
+          <option value="cockpit">Cockpit</option>
           <option value="chase">3rd Person</option>
           <option value="pit">Pit</option>
           <option value="paddock">Paddock</option>
           <option value="circuit">Circuit</option>
         </select>
+        <button class="icon-btn manual-on" id="guideBtn" title="Panah gas dan rem di trek, plus petunjuk tikungan">Panduan: On</button>
         <button class="icon-btn" id="toggleTimingBtn" title="Buka/Tutup Live Timing">Timing</button>
         <button class="icon-btn" id="toggleTeamBtn" title="Buka/Tutup Panel Tim">Team</button>
       </div>
@@ -152,9 +155,24 @@
       <span id="pitAlertText">KERUSAKAN BERAT! Masuk pit sekarang.</span>
     </div>
 
+    <div id="finishWaitBanner" class="pit-alert-banner finish-wait-banner hidden" role="status"></div>
+
+    <div id="turnHint" class="turn-hint hidden">
+      <svg id="turnHintArrow" class="turn-hint-arrow" viewBox="0 0 48 48" aria-hidden="true"><path id="turnHintPath" d="" /></svg>
+      <div class="turn-hint-text">
+        <span id="turnHintLabel" class="turn-hint-label"></span>
+        <span id="turnHintDistance" class="turn-hint-distance"></span>
+      </div>
+      <span id="turnHintAdvice" class="turn-hint-advice"></span>
+    </div>
+
     <div id="rightGaugesHud" class="right-gauges-hud">
       <div id="speedCircle" class="circle-gauge speed-circle"><span id="speedCircleVal">0</span></div>
       <div id="gearCircle" class="circle-gauge gear-circle"><span id="gearCircleVal">1</span></div>
+      <div class="assist-stack">
+        <div id="drsIndicator" class="assist-pill">DRS</div>
+        <div id="ersIndicator" class="assist-pill">ERS 82%</div>
+      </div>
       <div id="integrityCircle" class="circle-gauge integrity-circle" style="--pct:100;--ring:#10b981"><span id="integrityCircleVal">100%</span></div>
     </div>
 
@@ -174,16 +192,29 @@
           <button class="lang-opt" data-lang="en" lang="en">EN</button>
         </div>
         <div class="start-menu-circuit">
-          <label for="menuCircuitSelect">Sirkuit</label>
-          <select id="menuCircuitSelect">
-            <option value="monza">Monza (Italia)</option>
-            <option value="monaco">Monaco</option>
-            <option value="silverstone">Silverstone (UK)</option>
-            <option value="spa">Spa-Francorchamps</option>
-            <option value="suzuka">Suzuka (Jepang)</option>
-          </select>
-          <label for="menuLapSelect">Jumlah Lap</label>
-          <select id="menuLapSelect" class="lap-select"></select>
+          <label class="menu-field menu-field-wide">
+            <span>Sirkuit</span>
+            <select id="menuCircuitSelect">
+              <option value="monza">Monza (Italia)</option>
+              <option value="monaco">Monaco</option>
+              <option value="silverstone">Silverstone (UK)</option>
+              <option value="spa">Spa-Francorchamps</option>
+              <option value="suzuka">Suzuka (Jepang)</option>
+              <option value="redbullring">Red Bull Ring (Austria)</option>
+            </select>
+          </label>
+          <label class="menu-field">
+            <span>Jumlah Lap</span>
+            <select id="menuLapSelect"></select>
+          </label>
+          <label class="menu-field">
+            <span>Waktu balapan</span>
+            <select id="menuTimeSelect">
+              <option value="day">Siang</option>
+              <option value="afternoon">Sore</option>
+              <option value="night">Malam</option>
+            </select>
+          </label>
         </div>
         <div class="mode-grid">
           <button id="singlePlayerBtn" class="mode-btn">
