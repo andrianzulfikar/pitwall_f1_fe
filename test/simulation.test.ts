@@ -1,8 +1,8 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanPlayerName } from '../src/core/config';
+import { cleanPlayerName, F1_TEAMS, gridIndexOf, shuffleNames } from '../src/core/config';
 import { ONLINE_FINISH_TIMEOUT_MS, RaceSimulation } from '../src/engine/RaceSimulation';
-import { createCarState, downforceN, dragN, ellipseRemainder, G, maxLateralAccel, pacejkaLateral, stepCar, wheelLoads, type CarEnv, syncCar } from '../src/engine/CarPhysics';
+import { buttonBrake, createCarState, discBite, downforceN, dragN, ellipseRemainder, G, maxLateralAccel, pacejkaLateral, stepCar, wheelLoads, type CarEnv, syncCar } from '../src/engine/CarPhysics';
 
 test('RaceSimulation menginisialisasi 20 pembalap dan 2 pemain tim', () => {
   const sim = new RaceSimulation();
@@ -256,15 +256,107 @@ test('Tikungan: setir lurus di tikungan = ban tidak menarik ke dalam, mobil mele
   assert.ok(Math.abs(d.laneOffset) > expected * 0.7, `melebar ${Math.abs(d.laneOffset).toFixed(2)} m, harapan ~${expected.toFixed(2)} m`);
 });
 
-test('Online: slot grid berbeda untuk tiap pemain & mobil AI di kotak itu pindah (tidak bertumpuk)', () => {
+test('Grid: urut level pengalaman tim (bukan acak), tim juara di depan, 20 kotak berbeda', () => {
   const sim = new RaceSimulation();
-  const me = sim.drivers.find((d) => d.isPlayer)!;
-  sim.assignOnlineGridSlot(me.id, 0);
-  const slot0 = me.trackT;
-  sim.assignOnlineGridSlot(me.id, 1);
-  assert.notEqual(me.trackT, slot0, 'slot 0 dan 1 harus beda posisi');
-  const overlapping = sim.drivers.filter((d) => d.id !== me.id && Math.abs(d.trackT - me.trackT) < 1e-6 && d.laneOffset === me.laneOffset);
-  assert.equal(overlapping.length, 0, 'tidak boleh ada mobil lain di kotak grid pemain');
+  const grid = sim.drivers.slice().sort((a, b) => b.totalProgress - a.totalProgress);
+  const levels = grid.map((d) => F1_TEAMS[d.teamIndex].level);
+  assert.deepEqual(levels, levels.slice().sort((a, b) => b - a));
+  assert.deepEqual(grid.slice(0, 2).map((d) => d.id), [1, 2]);
+  assert.equal(new Set(grid.map((d) => gridIndexOf(d.id))).size, 20);
+  sim.setPlayerTeam(7);
+  sim.reset();
+  assert.deepEqual(sim.drivers.filter((d) => d.isPlayer).map((d) => d.teamIndex), [7, 7], 'pilihan tim bertahan di balapan berikutnya');
+});
+
+test('Nama tim & pembalap: acak, sama untuk seed yang sama, kode 3 huruf unik', () => {
+  const names = (seed: string) => {
+    shuffleNames(seed);
+    return F1_TEAMS.flatMap((t) => [t.name, ...t.driverNames, ...t.drivers]);
+  };
+  const a = names('ROOM22');
+  assert.notDeepEqual(names('ROOM23'), a);
+  assert.deepEqual(names('ROOM22'), a);
+  for (let i = 0; i < 200; i++) {
+    names(`s${i}`);
+    assert.equal(new Set(F1_TEAMS.flatMap((t) => t.drivers)).size, 20);
+    assert.equal(new Set(F1_TEAMS.map((t) => t.name)).size, 10);
+  }
+});
+
+test('Lap formasi: satu lap tidak dihitung, lalu semua kembali ke grid dengan ban utuh dan lampu start', () => {
+  const sim = new RaceSimulation();
+  sim.worldTrackLengthMeters = 3000;
+  sim.manualDriveEnabled = false;
+  sim.startIntroCountdown(10, true);
+  assert.equal(sim.racePhase, 'formation');
+  const startT = sim.drivers.map((d) => d.trackT);
+  let moved = false;
+  for (let i = 0; i < 4000 && sim.racePhase === 'formation'; i++) {
+    sim.step(0.05);
+    moved ||= sim.drivers[0].speedKmh > 100;
+  }
+  assert.ok(moved);
+  assert.equal(sim.racePhase, 'countdown');
+  sim.drivers.forEach((d, i) => {
+    assert.ok(Math.abs(d.trackT - startT[i]) < 1e-9 && d.speedKmh === 0 && d.lap === 1 && d.tyreLife === 100, `${d.code}`);
+  });
+  for (let i = 0; i < 220; i++) sim.step(0.05);
+  assert.equal(sim.racePhase, 'racing');
+});
+
+test('Lap formasi online: pemain yang telat masuk langsung disamakan ke hitung mundur atau balapan', () => {
+  for (const [elapsed, phase] of [[5, 'formation'], [80, 'countdown'], [200, 'racing']] as const) {
+    const sim = new RaceSimulation();
+    sim.worldTrackLengthMeters = 3000;
+    sim.startIntroCountdown(10, true);
+    sim.alignCountdown(elapsed);
+    sim.step(0.05);
+    sim.step(0.05);
+    assert.equal(sim.racePhase, phase, `${elapsed} dtk`);
+  }
+});
+
+test('Pit stop: setiap pembalap berhenti minimal sekali di balapan 5 lap', () => {
+  const sim = new RaceSimulation();
+  sim.racePhase = 'racing';
+  sim.manualDriveEnabled = false;
+  sim.circuitLengthMeters = 4000;
+  sim.worldTrackLengthMeters = 2600;
+  sim.pitEntryT = 0.9;
+  sim.pitExitT = 0.97;
+  sim.pitLaneLengthMeters = 200;
+  sim.setTrackCurvature(new Array(200).fill(0));
+  // Pemenang menutup balapan lokal: dihitung sampai pemenang finis
+  for (let i = 0; i < 40000 && sim.racePhase === 'racing'; i++) sim.step(0.05);
+  assert.equal(sim.racePhase, 'finished');
+  assert.deepEqual(sim.drivers.filter((d) => !d.pitStops).map((d) => d.code), []);
+});
+
+test('Hujan: AI memakai ban basah, dan air mengikuti pilihan cuaca', () => {
+  const sim = new RaceSimulation();
+  sim.setWeather('heavy');
+  sim.reset();
+  assert.ok(sim.drivers.every((d) => d.tyreCompound === 'W'));
+  sim.setWeather('light');
+  sim.reset();
+  assert.ok(sim.drivers.every((d) => d.tyreCompound === 'I'));
+  sim.racePhase = 'racing';
+  for (let i = 0; i < 1200; i++) sim.step(0.05);
+  assert.ok(sim.waterPct > 40 && sim.waterPct < 50, `${sim.waterPct}`);
+});
+
+test('Hujan: pit otomatis pemain memasang ban basah, pilihan ban yang cocok dipertahankan', () => {
+  const sim = new RaceSimulation();
+  sim.setWeather('heavy');
+  sim.reset();
+  assert.ok(sim.drivers.every((d) => d.nextTyre === 'W'));
+  sim.racePhase = 'racing';
+  const [a, b] = sim.drivers.filter((d) => d.isPlayer);
+  a.nextTyre = 'H';
+  b.nextTyre = 'I';
+  for (const d of [a, b]) d.bodyDamage = 100;
+  sim.step(0.05);
+  assert.deepEqual([a.boxRequested, a.nextTyre, b.boxRequested, b.nextTyre], [true, 'W', true, 'I']);
 });
 
 test('Online: hitung mundur disamakan ke waktu sejak host mulai', () => {
@@ -290,7 +382,7 @@ test('Online: mobil pemain lain terus maju sesuai kecepatannya di antara paket s
   assert.ok(meters > 35 && meters < 45, `0.5 s di 288 km/h ≈ 40 m (dapat ${meters.toFixed(1)} m)`);
 });
 
-test('Pit: mobil pemain menunggu di pintu keluar pit tanpa gas, lalu masuk trek di lajur pit (bukan tengah jalan)', () => {
+test('Pit: mobil pemain jalan sendiri sampai menyatu ke trek di lajur pit; rem menahannya', () => {
   const sim = new RaceSimulation();
   sim.racePhase = 'racing';
   sim.pitEntryT = 0.1;
@@ -301,12 +393,11 @@ test('Pit: mobil pemain menunggu di pintu keluar pit tanpa gas, lalu masuk trek 
   d.pitState = 'pit_out';
   d.pitT = 0.52;
   d.speedKmh = 0;
-  sim.setManualInput(d.id, 0, 0, 0);
-  for (let i = 0; i < 600; i++) sim.step(0.05);
-  assert.equal(d.pitState, 'pit_out', 'tanpa gas tetap di pit lane');
-  assert.ok(d.pitT > 0.75 && d.pitT < 1, `berhenti di pintu keluar (pitT ${d.pitT})`);
+  sim.setManualInput(d.id, 0, 0, 1);
+  for (let i = 0; i < 100; i++) sim.step(0.05);
   assert.equal(d.speedKmh, 0);
-  sim.setManualInput(d.id, 0, 1, 0);
+  assert.equal(d.pitState, 'pit_out');
+  sim.setManualInput(d.id, 0, 0, 0);
   for (let i = 0; i < 200 && d.pitState !== 'track'; i++) sim.step(0.05);
   assert.equal(d.pitState, 'track');
   assert.ok(Math.abs(d.laneOffset - 8) < 0.5, `masuk trek di lajur pit (laneOffset ${d.laneOffset})`);
@@ -345,8 +436,10 @@ test('Pit wajib: mobil pemain rusak berat otomatis diarahkan masuk pit & tidak b
   const ok = manualSim(0, 150).d;
   ok.bodyDamage = 0.2;
   assert.equal(RaceSimulation.mustPit(ok), false);
-  ok.bodyDamage = 0.65;
-  assert.equal(RaceSimulation.integrityPct(ok), 55);
+  ok.bodyDamage = 0.9;
+  assert.equal(RaceSimulation.mustPit(ok), false, 'lecet berat masih boleh lanjut');
+  ok.bodyDamage = 1;
+  assert.equal(RaceSimulation.integrityPct(ok), 30);
   assert.equal(RaceSimulation.mustPit(ok), true);
 });
 
@@ -385,7 +478,7 @@ test('Tanjakan tanpa pagar: mobil yang keluar tepi jatuh ke tanah lalu dievakuas
   assert.ok(Math.abs(maxDrop - 1.3) < 0.01, `turun sampai tanah (drop ${maxDrop})`);
   assert.equal(d.fallDrop, 0, 'setelah evakuasi kembali di permukaan trek');
   assert.ok(Math.abs(d.laneOffset) <= sim.trackHalfWidth, `kembali di aspal (laneOffset ${d.laneOffset})`);
-  assert.ok(Math.abs(d.bodyDamage - 1.3 * 0.15) < 1e-6, `kerusakan sebanding tinggi jatuh (${d.bodyDamage})`);
+  assert.ok(Math.abs(d.bodyDamage - 1.3 * 0.08) < 1e-6, `kerusakan sebanding tinggi jatuh (${d.bodyDamage})`);
 });
 
 test('Kru pit: urutan F1 jack naik → ban lama keluar → ban baru masuk → gunner selesai → jack turun', async () => {
@@ -820,16 +913,50 @@ test('Rem sambil menikung: setir setengah tidak membelokkan mobil jauh melebihi 
   assert.ok(share > 0.4 && share < 0.75, `setir 0,5 harus menghasilkan ~0,5 dari grip saat mengerem (${share.toFixed(2)})`);
 });
 
-test('Rem: porsi rem depan mengikuti beban yang pindah ke depan (as belakang tidak jenuh duluan)', () => {
-  // Rem sebagian dari 100 km/h sambil menikung ringan: tanpa beban dinamis, ban belakang kehilangan grip lebih dulu
+test('Rem: brake balance 55-60% depan, bergeser ke belakang saat pedal dilepas', () => {
+  const share = (brake: number) => {
+    const car = createCarState();
+    syncCar(car, { id: 1, speedKmh: 200, lateralVelocity: 0, headingOffset: 0 }, 0);
+    for (let i = 0; i < 24; i++) stepCar(car, { steer: 0, throttle: 0, brake }, carEnv(), 1 / 120);
+    return car.brakeFrontShare;
+  };
+  assert.ok(share(1) > share(0.3) + 0.02, `${share(1)} vs ${share(0.3)}`);
+  assert.ok(share(0.3) >= 0.54 && share(1) <= 0.61, `${share(0.3)} .. ${share(1)}`);
+});
+
+test('Rem sambil belok: mobil tetap menikung selama tombol rem ditahan, tanpa melintir', () => {
+  for (const kmh of [120, 180, 250]) {
+    const turned = (braking: boolean) => {
+      const car = createCarState();
+      syncCar(car, { id: 1, speedKmh: kmh, lateralVelocity: 0, headingOffset: 0 }, 0);
+      const env = carEnv();
+      let locked = 0;
+      for (let i = 0; i < 90; i++) {
+        const v = Math.hypot(car.vx, car.vy);
+        stepCar(car, { steer: 0.8, throttle: 0, brake: braking ? buttonBrake(0.8, v, env.grip) : 0 }, env, 1 / 120);
+        locked = Math.max(locked, car.slideFront, car.slideRear);
+      }
+      return { yaw: Math.abs(car.psi), locked, slip: Math.abs(Math.atan2(car.vy, car.vx)), kmh: car.vx * 3.6 };
+    };
+    const brake = turned(true);
+    const coast = turned(false);
+    assert.ok(brake.locked < 0.5, `${kmh}: roda mengunci`);
+    assert.ok(brake.yaw > coast.yaw * 0.6, `${kmh}: belok ${brake.yaw.toFixed(2)} rad saat rem vs ${coast.yaw.toFixed(2)} tanpa rem`);
+    assert.ok(brake.slip < 0.2, `${kmh}: slip ${brake.slip.toFixed(2)}`);
+    assert.ok(brake.kmh < coast.kmh - 25, `${kmh}: tetap mengerem (${brake.kmh.toFixed(0)} vs ${coast.kmh.toFixed(0)})`);
+  }
+});
+
+test('Cakram rem: panas saat mengerem, dingin di lintasan lurus, fading di atas 1000 C', () => {
+  assert.ok(discBite(50) < 0.7 && discBite(500) === 1 && discBite(900) === 1 && discBite(1150) < 0.85);
   const car = createCarState();
-  syncCar(car, { id: 1, speedKmh: 100, lateralVelocity: 0, headingOffset: 0 }, 0);
-  const env = carEnv();
-  for (let i = 0; i < 12; i++) stepCar(car, { steer: 0, throttle: 0, brake: 0.4 }, env, 1 / 120);
-  const loads = wheelLoads(850, downforceN(car.vx, false), car.axG * 9.81, 0);
-  const dynamicFront = (loads[0] + loads[1]) / (loads[0] + loads[1] + loads[2] + loads[3]);
-  assert.ok(dynamicFront > 0.5, `beban depan saat rem (${dynamicFront.toFixed(2)})`);
-  assert.ok(Math.abs(car.brakeFrontShare - dynamicFront - 0.12) < 0.02, `porsi rem depan ${car.brakeFrontShare.toFixed(2)} vs beban ${dynamicFront.toFixed(2)}`);
+  syncCar(car, { id: 1, speedKmh: 330, lateralVelocity: 0, headingOffset: 0 }, 0);
+  for (let i = 0; i < 300 && car.vx > 25; i++) stepCar(car, { steer: 0, throttle: 0, brake: 1 }, carEnv(), 1 / 120);
+  const hot = car.discFrontC;
+  assert.ok(hot > 650 && hot < 1100, `satu pengereman besar: ${hot.toFixed(0)} C`);
+  assert.ok(car.discRearC < hot, 'belakang lebih dingin: sebagian energinya dipanen MGU-K');
+  for (let i = 0; i < 1200; i++) stepCar(car, { steer: 0, throttle: 1, brake: 0 }, carEnv(), 1 / 120);
+  assert.ok(car.discFrontC < hot * 0.75, `${car.discFrontC.toFixed(0)} C setelah 10 dtk gas`);
 });
 
 test('Fisika: input ekstrem 10 detik di segala kecepatan (termasuk melintir) tetap berhingga dan akhirnya terkendali', () => {

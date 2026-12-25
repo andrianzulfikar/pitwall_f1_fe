@@ -139,6 +139,8 @@ export class SceneManager {
   private fpsAccum = 0;
   private lowFpsSeconds = 0;
   private onStats?: (stats: PerfStats) => void;
+  /** GPU mencabut gambar (`true`) atau sudah mengembalikannya (`false`). */
+  public onContextLost?: (lost: boolean) => void;
   private onFrame?: (dt: number) => void;
 
   // Variabel scratch pre-allocated (Aturan Anti-Lag #5: Zero-Allocation Loop)
@@ -413,8 +415,9 @@ export class SceneManager {
     return out;
   }
 
-  public loadCircuit(circuitId: CircuitId): void {
-    if (this.currentCircuitId === circuitId) return;
+  /** `rebuild` = bangun ulang sirkuit yang sama, mis. papan nama tim berganti. */
+  public loadCircuit(circuitId: CircuitId, rebuild = false): void {
+    if (this.currentCircuitId === circuitId && !rebuild) return;
     this.scene.remove(this.circuit.group);
     for (const item of this.circuit.disposables) {
       item.dispose();
@@ -566,7 +569,24 @@ export class SceneManager {
   private bindEvents(): void {
     window.addEventListener('resize', this.handleResize);
     document.addEventListener('visibilitychange', this.handleVisibility);
+    this.canvas.addEventListener('webglcontextlost', this.handleContextLost);
+    this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
   }
+
+  /** HP kehabisan memori GPU: simulasi & HUD tetap jalan, three.js memasang ulang semuanya saat konteks kembali. */
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    const { geometries, textures } = this.renderer.info.memory;
+    logger.error('WebGL context lost', { circuitId: this.currentCircuitId, quality: this.quality, geometries, textures });
+    this.onContextLost?.(true);
+  };
+
+  private handleContextRestored = (): void => {
+    logger.warn('WebGL context restored');
+    // Beban GPU diturunkan supaya tidak langsung terulang
+    this.setQuality('ultra-light');
+    this.onContextLost?.(false);
+  };
 
   private handleResize = (): void => {
     this.camera.aspect = window.innerWidth / window.innerHeight;

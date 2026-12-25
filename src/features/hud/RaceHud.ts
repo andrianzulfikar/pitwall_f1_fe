@@ -7,6 +7,7 @@ import {
   TyreCompound,
 } from '../../engine/RaceSimulation';
 import { t } from '../../core/i18n';
+import { F1_TEAMS } from '../../core/config';
 
 const TYRE_BADGE_CLASS: Record<TyreCompound, string> = {
   S: 'tyre-s',
@@ -26,6 +27,7 @@ export class RaceHud {
   private readonly lapBadge: HTMLElement;
   private readonly weatherTrack: HTMLElement;
   private readonly teamCardsRoot: HTMLElement;
+  private readonly teamTitle: HTMLElement;
   private readonly radioSpeaker: HTMLElement;
   private readonly radioText: HTMLElement;
   private readonly startOverlay: HTMLElement;
@@ -33,6 +35,7 @@ export class RaceHud {
   private readonly fiaLightEls: NodeListOf<HTMLElement>;
   private readonly finishOverlay: HTMLElement;
   private readonly podiumList: HTMLElement;
+  private readonly raceAgainBtn: HTMLElement;
   private readonly rearMirror: HTMLElement;
   private readonly mirrorTrack: HTMLElement;
   public selectedDriverId = 1;
@@ -45,6 +48,7 @@ export class RaceHud {
     this.lapBadge = document.getElementById('lapBadge')!;
     this.weatherTrack = document.getElementById('weatherTrack')!;
     this.teamCardsRoot = document.getElementById('teamCards')!;
+    this.teamTitle = document.getElementById('teamTitle')!;
     this.radioSpeaker = document.getElementById('radioSpeaker')!;
     this.radioText = document.getElementById('radioText')!;
     this.startOverlay = document.getElementById('startOverlay')!;
@@ -52,6 +56,7 @@ export class RaceHud {
     this.fiaLightEls = document.querySelectorAll<HTMLElement>('#fiaLights .fia-light');
     this.finishOverlay = document.getElementById('finishOverlay')!;
     this.podiumList = document.getElementById('podiumList')!;
+    this.raceAgainBtn = document.getElementById('raceAgainBtn')!;
     this.rearMirror = document.getElementById('rearMirror')!;
     this.mirrorTrack = document.getElementById('mirrorTrack')!;
 
@@ -134,6 +139,7 @@ export class RaceHud {
     // Lap mobil pemain sendiri, bukan lap pemimpin balapan
     const ownLap = this.sim.drivers.find((d) => d.id === this.selectedDriverId)?.lap ?? 1;
     this.lapBadge.textContent = `LAP ${Math.min(this.sim.totalLaps, ownLap)} / ${this.sim.totalLaps}`;
+    this.teamTitle.textContent = playerDrivers[0] ? F1_TEAMS[playerDrivers[0].teamIndex].name : '';
     this.teamCardsRoot.innerHTML = playerDrivers.map((d) => this.renderDriverCard(d)).join('');
     this.renderRacePhaseOverlays(standings);
     this.renderRearMirror();
@@ -172,7 +178,12 @@ export class RaceHud {
   }
 
   private renderRacePhaseOverlays(standings: DriverState[]): void {
-    if (this.sim.racePhase === 'countdown' || this.sim.lightsOutTimer > 0) {
+    const formation = this.sim.racePhase === 'formation';
+    this.startOverlay.classList.toggle('formation', formation);
+    if (formation) {
+      this.startOverlay.classList.remove('hidden');
+      this.startLabel.textContent = t('Lap formasi, balapan mulai setelah {s} detik', { s: this.sim.formationSecondsLeft() });
+    } else if (this.sim.racePhase === 'countdown' || this.sim.lightsOutTimer > 0) {
       this.startOverlay.classList.remove('hidden');
       const isGo = this.sim.racePhase === 'racing';
       this.fiaLightEls.forEach((el, idx) => {
@@ -186,6 +197,7 @@ export class RaceHud {
 
     if (this.sim.racePhase === 'finished') {
       this.finishOverlay.classList.remove('hidden');
+      this.raceAgainBtn.textContent = this.sim.onlineDriverId !== null || this.sim.onlineSpectating ? t('Kembali ke room') : t('Balapan lagi');
       this.podiumList.innerHTML = standings
         .slice(0, 3)
         .map((d, idx) => `<div class="podium-row"><strong>P${idx + 1} · ${d.code}</strong><span>${d.fullName}</span></div>`)

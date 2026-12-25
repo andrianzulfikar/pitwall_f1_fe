@@ -6,98 +6,119 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#0b1120" />
   <link rel="manifest" href="/manifest.json" />
-  <title>Pitwall F1 — Monza 1:2 Grand Prix</title>
+  <title>PitRace</title>
 </head>
 <body>
   <div id="app">
     <canvas id="race-canvas"></canvas>
 
     <header class="top-bar">
-      <div class="bar-group" role="group" aria-label="Balapan">
-        <span class="brand-dot"></span>
-        <span class="brand-name">PITWALL</span>
-        <select id="circuitSelect" aria-label="Pilih Sirkuit">
-          <option value="monza" selected>Monza</option>
-          <option value="monaco">Monaco</option>
-          <option value="silverstone">Silverstone</option>
-          <option value="spa">Spa</option>
-          <option value="suzuka">Suzuka (Bridge)</option>
-          <option value="redbullring">Red Bull Ring (Austria)</option>
-        </select>
-        <span class="lap-pill" id="lapBadge">LAP 1 / 5</span>
-        <button class="icon-btn" id="restartBtn" title="Mulai ulang balapan dari lampu start">Restart</button>
-      </div>
-
-      <div class="bar-group" role="group" aria-label="Kemudi">
-        <button class="icon-btn manual-on" id="manualBtn" title="Mode setir & gas manual vs Auto AI">Manual: On</button>
-        <button class="icon-btn" id="gearModeBtn" title="Toggle Gigi Otomatis / Manual (Q/E atau L1/R1)">Gear: Auto</button>
-        <span class="stat-pill" id="gearBadge" title="Gigi aktif">G1</span>
-      </div>
-
-      <div class="bar-group" role="group" aria-label="Tampilan">
-        <select id="cameraSelect" aria-label="Preset Kamera">
-          <option value="line">Line</option>
-          <option value="wide" selected>Wide</option>
-          <option value="follow">Follow</option>
-          <option value="onboard">Onboard</option>
-          <option value="cockpit">Cockpit</option>
-          <option value="chase">3rd Person</option>
-          <option value="pit">Pit</option>
-          <option value="paddock">Paddock</option>
-          <option value="circuit">Circuit</option>
-        </select>
-        <button class="icon-btn manual-on" id="guideBtn" title="Panah gas dan rem di trek, plus petunjuk tikungan">Panduan: On</button>
-        <button class="icon-btn" id="toggleTimingBtn" title="Buka/Tutup Live Timing">Timing</button>
-        <button class="icon-btn" id="toggleTeamBtn" title="Buka/Tutup Panel Tim">Team</button>
-      </div>
-
-      <div class="bar-group" role="group" aria-label="Kondisi Trek">
-        <button class="icon-btn" id="timeBtn" title="Ganti waktu: siang, sore, malam">Siang</button>
-        <button class="icon-btn" id="rainBtn" title="Toggle Hujan">Rain</button>
-        <button class="icon-btn" id="scBtn" title="Mobil pengaman: semua mobil melambat sementara">Safety Car</button>
-      </div>
-
-      <div class="bar-group" role="group" aria-label="Online">
-        <button class="icon-btn" id="onlineBtn" title="Buat atau gabung room untuk balapan dengan pemain lain">Lobby</button>
-        <button class="icon-btn" id="spectateBtn" title="Tonton balapan live">Spectate</button>
-        <span class="stat-pill" id="netBadge">Offline</span>
-      </div>
-
-      <div class="bar-group bar-end">
-        <div class="lang-switch" role="group" aria-label="Ganti bahasa">
-          <button class="lang-opt" data-lang="id" lang="id">ID</button>
-          <button class="lang-opt" data-lang="en" lang="en">EN</button>
-        </div>
-        <button class="icon-btn" id="moreBtn" popovertarget="morePanel">Lainnya</button>
-        <div class="more-panel" id="morePanel" popover>
-            <div class="more-row">
-              <button class="icon-btn" id="toggleTouchBtn" title="Tampilkan Tombol Sentuh">Touch</button>
-              <button class="icon-btn" id="fullscreenBtn" title="Layar Penuh">Full</button>
-              <button class="icon-btn manual-on" id="soundBtn" title="Toggle Audio SFX">Sound: On</button>
-            </div>
-            <div class="more-row">
-              <button class="icon-btn" id="zoomOutBtn" title="Zoom Out">-</button>
-              <span class="zoom-label" id="zoomLabel">100%</span>
-              <button class="icon-btn" id="zoomInBtn" title="Zoom In">+</button>
-              <select id="qualitySelect" aria-label="Preset Kualitas">
-                <option value="ultra-light">Ultra-Light</option>
-                <option value="balanced" selected>Balanced</option>
-                <option value="high">High</option>
-              </select>
-            </div>
-            <div class="more-row">
-              <button class="icon-btn" id="saveBtn" title="Simpan progres ke browser">Save</button>
-              <button class="icon-btn" id="loadBtn" title="Muat progres tersimpan">Load</button>
-            </div>
-            <div class="more-row">
-              <span class="stat-pill" id="gamepadBadge" title="Status Controller PS4 Bluetooth/USB">PS4: Off</span>
-              <span class="stat-pill" id="fpsBadge">-- FPS</span>
-              <span class="stat-pill" id="drawCallBadge">-- DC</span>
-              <span class="version-pill" id="versionBadge">v0.0.13</span>
-            </div>
-        </div>
+      <button class="bar-btn" id="menuBtn" popovertarget="settingsDrawer" aria-label="Pengaturan" title="Pengaturan">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+      </button>
+      <span class="race-circuit" id="raceCircuit"></span>
+      <span class="lap-pill" id="lapBadge">LAP 1 / 5</span>
+      <div class="bar-actions" role="group" aria-label="Kendali balapan">
+        <button class="bar-btn" id="touchDriverBtn" aria-label="Ganti Pembalap">DRV <small id="touchDriverCode">#10</small></button>
+        <button class="bar-btn" id="touchCamBtn" aria-label="Ganti Kamera">CAM</button>
+        <button class="bar-btn" id="touchPaceBtn" aria-label="Ganti Pace">PACE <small id="touchPaceVal">balanced</small></button>
+        <button class="bar-btn cyan" id="touchErsBtn" aria-label="Mode ERS">ERS <small id="touchErsVal">auto</small></button>
+        <button class="bar-btn box" id="touchBoxBtn" aria-label="Masuk Pit Stop" aria-pressed="false">PIT</button>
       </div>
     </header>
+
+    <aside class="settings-drawer" id="settingsDrawer" popover aria-label="Pengaturan">
+      <div class="drawer-head">
+        <span class="brand-name">PitRace</span>
+        <span class="version-pill" id="versionBadge">v0.0.13</span>
+        <button class="bar-btn" popovertarget="settingsDrawer" popovertargetaction="hide" aria-label="Tutup">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </div>
+      <section>
+        <h3>Balapan</h3>
+        <div class="drawer-row">
+          <select id="circuitSelect" aria-label="Pilih Sirkuit"></select>
+          <button class="icon-btn" id="homeBtn">Menu awal</button>
+          <button class="icon-btn" id="restartBtn" title="Mulai ulang balapan dari lampu start">Restart</button>
+          <button class="icon-btn" id="timeBtn" title="Ganti waktu: siang, sore, malam">Siang</button>
+          <button class="icon-btn" id="rainBtn" title="Toggle Hujan">Rain</button>
+          <button class="icon-btn" id="scBtn" title="Mobil pengaman: semua mobil melambat sementara">Safety Car</button>
+        </div>
+        <div class="speed-bar" role="group" aria-label="Kecepatan Simulasi">
+          <button class="speed-btn" data-speed="0">||</button>
+          <button class="speed-btn active" data-speed="1">1x</button>
+          <button class="speed-btn" data-speed="2">2x</button>
+          <button class="speed-btn" data-speed="4">4x</button>
+          <button class="speed-btn" data-speed="8">8x</button>
+          <button class="speed-btn" data-speed="16">16x</button>
+          <button class="speed-btn" data-speed="32">32x</button>
+          <button class="speed-btn" data-speed="64">64x</button>
+        </div>
+      </section>
+      <section>
+        <h3>Kemudi</h3>
+        <div class="drawer-row">
+          <button class="icon-btn manual-on" id="manualBtn" title="Mode setir &amp; gas manual vs Auto AI">Manual: On</button>
+          <button class="icon-btn" id="gearModeBtn" title="Toggle Gigi Otomatis / Manual (Q/E atau L1/R1)">Gear: Auto</button>
+          <button class="icon-btn manual-on" id="guideBtn" title="Panah gas dan rem di trek, plus petunjuk tikungan">Panduan: On</button>
+          <button class="icon-btn" id="toggleTouchBtn" title="Tampilkan Tombol Sentuh">Touch</button>
+          <span class="stat-pill" id="gearBadge" title="Gigi aktif">G1</span>
+          <span class="stat-pill" id="gamepadBadge" title="Status Controller PS4 Bluetooth/USB">PS4: Off</span>
+        </div>
+      </section>
+      <section>
+        <h3>Online</h3>
+        <div class="drawer-row">
+          <button class="icon-btn" id="onlineBtn" title="Buat atau gabung room untuk balapan dengan pemain lain">Lobby</button>
+          <button class="icon-btn" id="spectateBtn" title="Tonton balapan live">Spectate</button>
+          <span class="stat-pill" id="netBadge">Offline</span>
+        </div>
+      </section>
+      <section>
+        <h3>Tampilan</h3>
+        <div class="drawer-row">
+          <select id="cameraSelect" aria-label="Preset Kamera">
+            <option value="line">Line</option>
+            <option value="wide" selected>Wide</option>
+            <option value="follow">Follow</option>
+            <option value="onboard">Onboard</option>
+            <option value="cockpit">Cockpit</option>
+            <option value="chase">3rd Person</option>
+            <option value="pit">Pit</option>
+            <option value="paddock">Paddock</option>
+            <option value="circuit">Circuit</option>
+          </select>
+          <select id="qualitySelect" aria-label="Preset Kualitas">
+            <option value="ultra-light">Ultra-Light</option>
+            <option value="balanced" selected>Balanced</option>
+            <option value="high">High</option>
+          </select>
+          <button class="icon-btn" id="toggleTimingBtn" title="Buka/Tutup Live Timing">Timing</button>
+          <button class="icon-btn" id="toggleTeamBtn" title="Buka/Tutup Panel Tim">Team</button>
+          <button class="icon-btn" id="fullscreenBtn" title="Layar Penuh">Full</button>
+          <button class="icon-btn manual-on" id="soundBtn" title="Toggle Audio SFX">Sound: On</button>
+        </div>
+        <div class="drawer-row">
+          <button class="icon-btn" id="zoomOutBtn" title="Zoom Out">-</button>
+          <span class="zoom-label" id="zoomLabel">100%</span>
+          <button class="icon-btn" id="zoomInBtn" title="Zoom In">+</button>
+          <div class="lang-switch" role="group" aria-label="Ganti bahasa">
+            <button class="lang-opt" data-lang="id" lang="id">ID</button>
+            <button class="lang-opt" data-lang="en" lang="en">EN</button>
+          </div>
+        </div>
+      </section>
+      <section>
+        <h3>Lainnya</h3>
+        <div class="drawer-row">
+          <button class="icon-btn" id="saveBtn" title="Simpan progres ke browser">Save</button>
+          <button class="icon-btn" id="loadBtn" title="Muat progres tersimpan">Load</button>
+          <span class="stat-pill" id="fpsBadge">-- FPS</span>
+          <span class="stat-pill" id="drawCallBadge">-- DC</span>
+        </div>
+      </section>
+    </aside>
 
     <aside class="left-panel">
       <div class="panel-title">LIVE TIMING</div>
@@ -112,7 +133,7 @@
     </aside>
 
     <aside class="right-panel">
-      <div class="panel-title">VOLT RACING · YOUR TEAM</div>
+      <div class="panel-title" id="teamTitle"></div>
       <div id="teamCards" class="team-cards"></div>
     </aside>
 
@@ -132,6 +153,7 @@
     </div>
 
     <div class="start-overlay hidden" id="startOverlay">
+      <div class="start-circuit" id="startCircuit"></div>
       <div class="fia-lights" id="fiaLights">
         <span class="fia-light"></span>
         <span class="fia-light"></span>
@@ -147,7 +169,7 @@
         <div class="finish-flag">CHECKERED FLAG</div>
         <h2>Podium Results</h2>
         <div id="podiumList" class="podium-list"></div>
-        <button class="hud-btn active" id="raceAgainBtn">Race Again</button>
+        <button class="hud-btn active" id="raceAgainBtn">Balapan lagi</button>
       </div>
     </div>
 
@@ -184,50 +206,61 @@
 
     <div id="startMenuOverlay" class="start-menu-overlay">
       <div class="start-menu-card">
-        <div class="start-menu-kicker">GRAND PRIX 3D</div>
-        <h1 class="start-menu-title">PITWALL F1</h1>
-        <p class="start-menu-sub">Pilih sirkuit dan mode balapan untuk mulai.</p>
-        <div class="lang-switch start-menu-lang" role="group" aria-label="Ganti bahasa">
-          <button class="lang-opt" data-lang="id" lang="id">ID</button>
-          <button class="lang-opt" data-lang="en" lang="en">EN</button>
+        <div class="start-menu-head">
+          <h1 class="start-menu-title">PitRace</h1>
+          <div class="lang-switch" role="group" aria-label="Ganti bahasa">
+            <button class="lang-opt" data-lang="id" lang="id">ID</button>
+            <button class="lang-opt" data-lang="en" lang="en">EN</button>
+          </div>
         </div>
-        <div class="start-menu-circuit">
-          <label class="menu-field menu-field-wide">
-            <span>Sirkuit</span>
-            <select id="menuCircuitSelect">
-              <option value="monza">Monza (Italia)</option>
-              <option value="monaco">Monaco</option>
-              <option value="silverstone">Silverstone (UK)</option>
-              <option value="spa">Spa-Francorchamps</option>
-              <option value="suzuka">Suzuka (Jepang)</option>
-              <option value="redbullring">Red Bull Ring (Austria)</option>
-            </select>
-          </label>
-          <label class="menu-field">
-            <span>Jumlah Lap</span>
-            <select id="menuLapSelect"></select>
-          </label>
-          <label class="menu-field">
-            <span>Waktu balapan</span>
-            <select id="menuTimeSelect">
-              <option value="day">Siang</option>
-              <option value="afternoon">Sore</option>
-              <option value="night">Malam</option>
-            </select>
-          </label>
-        </div>
-        <div class="mode-grid">
-          <button id="singlePlayerBtn" class="mode-btn">
-            <strong>Single Player</strong>
-            <span>Balapan offline lawan 19 AI · Keyboard, PS4 &amp; Touch</span>
-          </button>
-          <button id="multiplayerBtn" class="mode-btn primary">
-            <strong>Multiplayer</strong>
-            <span>Online Paddock Lobby &amp; Invite teman</span>
-            <span id="multiplayerLiveStats" class="mode-badge">Memuat room aktif...</span>
-          </button>
+        <div class="start-menu-cols">
+          <div class="start-menu-race">
+            <div class="start-menu-circuit">
+              <label class="menu-field menu-field-wide">
+                <span>Sirkuit</span>
+                <span class="menu-circuit-row"><span id="menuFlag"></span><select id="menuCircuitSelect"></select></span>
+              </label>
+              <label class="menu-field">
+                <span>Jumlah Lap</span>
+                <select id="menuLapSelect"></select>
+              </label>
+              <label class="menu-field">
+                <span>Cuaca</span>
+                <select id="menuWeatherSelect">
+                  <option value="dry">Kering</option>
+                  <option value="light">Hujan ringan</option>
+                  <option value="heavy">Hujan deras</option>
+                </select>
+              </label>
+              <label class="menu-field">
+                <span>Waktu balapan</span>
+                <select id="menuTimeSelect">
+                  <option value="day">Siang</option>
+                  <option value="afternoon">Sore</option>
+                  <option value="night">Malam</option>
+                </select>
+              </label>
+            </div>
+            <div class="mode-grid">
+              <button id="singlePlayerBtn" class="mode-btn">
+                <strong>Single Player</strong>
+                <span>Lawan 19 pembalap AI, tanpa internet</span>
+              </button>
+              <button id="multiplayerBtn" class="mode-btn primary">
+                <strong>Multiplayer</strong>
+                <span>Buat room dan undang teman</span>
+                <span id="multiplayerLiveStats" class="mode-badge">Memuat room aktif...</span>
+              </button>
+            </div>
+          </div>
+          <div id="menuGarageSlot"></div>
         </div>
       </div>
+    </div>
+
+    <div id="glNotice" class="gl-notice hidden" role="alert">
+      <span>HP kehabisan memori grafis. Gambar sedang dipulihkan, balapan tetap berjalan.</span>
+      <button class="hud-btn active hidden" id="glReloadBtn">Muat ulang game</button>
     </div>
 
     <div id="onlineLobbyOverlay" class="lobby-overlay hidden"></div>
@@ -235,28 +268,14 @@
 
     <div class="touch-controls" id="touchControls">
       <div class="touch-cluster left">
-        <div class="touch-row-secondary">
-          <button class="touch-btn" id="touchDriverBtn" aria-label="Ganti Pembalap">DRV <small id="touchDriverCode">#14</small></button>
-          <button class="touch-btn" id="touchCamBtn" aria-label="Ganti Kamera">CAM</button>
-        </div>
-        <div class="touch-row-primary">
-          <button class="touch-btn steer" id="touchSteerLeftBtn" aria-label="Belok Kiri">◀</button>
-          <button class="touch-btn steer" id="touchSteerRightBtn" aria-label="Belok Kanan">▶</button>
-        </div>
+        <button class="touch-btn shift hidden" id="touchGearDownBtn" aria-label="Turun Gigi">G-</button>
+        <button class="touch-btn shift hidden" id="touchGearUpBtn" aria-label="Naik Gigi">G+</button>
+        <button class="touch-btn steer" id="touchSteerLeftBtn" aria-label="Belok Kiri"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4L7 12l9 8z" /></svg></button>
+        <button class="touch-btn steer" id="touchSteerRightBtn" aria-label="Belok Kanan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4l9 8-9 8z" /></svg></button>
       </div>
       <div class="touch-cluster right">
-        <div class="touch-row-secondary">
-          <button class="touch-btn" id="touchPaceDownBtn" aria-label="Turunkan Pace">PACE -</button>
-          <button class="touch-btn" id="touchPaceUpBtn" aria-label="Naikkan Pace">PACE +</button>
-          <button class="touch-btn cyan" id="touchErsBtn" aria-label="Mode ERS">ERS</button>
-          <button class="touch-btn box" id="touchBoxBtn" aria-label="Masuk Pit Stop">PIT</button>
-          <button class="touch-btn hidden" id="touchGearDownBtn" aria-label="Turun Gigi">G-</button>
-          <button class="touch-btn hidden" id="touchGearUpBtn" aria-label="Naik Gigi">G+</button>
-        </div>
-        <div class="touch-row-primary">
-          <button class="touch-btn warn" id="touchBrakeBtn" aria-label="Rem">REM</button>
-          <button class="touch-btn gas" id="touchGasBtn" aria-label="Gas">GAS</button>
-        </div>
+        <button class="touch-btn warn" id="touchBrakeBtn" aria-label="Rem">REM</button>
+        <button class="touch-btn gas" id="touchGasBtn" aria-label="Gas">GAS</button>
       </div>
     </div>
 
@@ -264,16 +283,6 @@
       <div class="radio-banner">
         <div class="radio-head" id="radioSpeaker">Marino · Race Engineer · L1</div>
         <div class="radio-msg" id="radioText">Radio check. Track is dry and clear. Keep it tidy into Turn 1.</div>
-      </div>
-      <div class="speed-bar" role="group" aria-label="Kecepatan Simulasi">
-        <button class="speed-btn" data-speed="0">||</button>
-        <button class="speed-btn active" data-speed="1">1x</button>
-        <button class="speed-btn" data-speed="2">2x</button>
-        <button class="speed-btn" data-speed="4">4x</button>
-        <button class="speed-btn" data-speed="8">8x</button>
-        <button class="speed-btn" data-speed="16">16x</button>
-        <button class="speed-btn" data-speed="32">32x</button>
-        <button class="speed-btn" data-speed="64">64x</button>
       </div>
     </footer>
   </div>

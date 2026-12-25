@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createCarState, stepCar, type CarEnv } from '../src/engine/CarPhysics';
+import { buttonBrake, buttonThrottle, createCarState, stepCar, type CarEnv } from '../src/engine/CarPhysics';
 import { CIRCUITS } from '../src/engine/circuits';
 import { RaceSimulation, WORLD_SCALE } from '../src/engine/RaceSimulation';
 import { buildTrackCurves, trackHeadings } from '../src/engine/trackLayout';
@@ -173,13 +173,39 @@ test('Rusak berat: mobil yang terbalik arah di dekat pembatas tetap sampai ke pi
   d.trackT = sim.pitEntryT - 0.1;
   d.laneOffset = -sim.trackHalfWidth - 5;
   d.headingOffset = 2.8;
-  d.bodyDamage = 0.7;
+  d.bodyDamage = 1;
   sim.step(1 / 60);
   assert.equal(d.boxRequested, true);
   sim.manualDriveEnabled = false;
   for (let i = 0; i < 60 * 60 && d.pitState === 'track'; i++) sim.step(1 / 60);
   assert.equal(d.pitState, 'pit_in');
   assert.ok(Math.abs(d.headingOffset) < 0.2);
+});
+
+test('Keluar trek dan spin menggerus ban sampai wajib pit', () => {
+  const wear = (setup: (d: ReturnType<typeof circle>['d'], sim: RaceSimulation) => void) => {
+    const { sim, d } = circle(0, 100);
+    setup(d, sim);
+    sim.setManualInput(d.id, 0, 0.6, 0);
+    for (let i = 0; i < 180; i++) {
+      setup(d, sim);
+      sim.step(1 / 60);
+    }
+    return 100 - d.tyreLife;
+  };
+  const clean = wear(() => undefined);
+  const grass = wear((d, sim) => (d.laneOffset = sim.trackHalfWidth + 3));
+  assert.ok(grass > clean + 3, `rumput ${grass.toFixed(1)} vs aspal ${clean.toFixed(1)}`);
+
+  const { sim, d } = circle(0, 140);
+  d.headingOffset = 1.7;
+  d.tyreLife = 20;
+  sim.step(1 / 60);
+  assert.ok(d.tyreLife < 12, `satu spin memakan ban (${d.tyreLife.toFixed(1)})`);
+  sim.step(1 / 60);
+  assert.equal(RaceSimulation.mustPit(d), true);
+  assert.equal(d.boxRequested, true);
+  assert.ok(RaceSimulation.integrityPct(d) > 90, 'bodinya sendiri masih utuh');
 });
 
 test('Pit: pemain harus berada di sisi kanan untuk masuk pintu pit', () => {
@@ -193,4 +219,41 @@ test('Pit: pemain harus berada di sisi kanan untuk masuk pintu pit', () => {
     assert.equal(d.pitState, state);
     assert.equal(d.boxRequested, state === 'track', 'yang terlewat tetap meminta pit di lap berikutnya');
   }
+});
+
+test('Hujan: ban kering, Intermediate, lalu Wet bergantian paling menggigit saat air bertambah', () => {
+  const best = (water: number) => (['M', 'I', 'W'] as const).reduce((a, b) => (RaceSimulation.compoundGrip(b, water) > RaceSimulation.compoundGrip(a, water) ? b : a));
+  assert.deepEqual([0, 15, 45, 85].map(best), ['M', 'M', 'I', 'W']);
+  for (const c of ['S', 'M', 'H'] as const) assert.ok(RaceSimulation.compoundGrip(c, 85) < RaceSimulation.compoundGrip('W', 85) * 0.7, c);
+});
+
+test('Hujan deras: tombol gas, lepas gas, atau rem sambil menikung tidak melintir dengan ban Wet, tapi ban kering melintir', () => {
+  const maxSlip = (compound: 'M' | 'W', kmh: number, steer: number, gas: boolean, brake: boolean) => {
+    const grip = RaceSimulation.tyreGrip(compound, 84, 1, 85);
+    const car = Object.assign(createCarState(), { id: 1, vx: kmh / 3.6 });
+    let max = 0;
+    for (let i = 0; i < 480; i++) {
+      const v = Math.hypot(car.vx, car.vy);
+      const throttle = gas ? buttonThrottle(Math.max(steer, Math.abs(car.steer)), v, grip, 850) : 0;
+      stepCar(car, { steer, throttle, brake: brake ? buttonBrake(steer, v, grip) : 0 }, { ...env(), grip }, 1 / 120);
+      if (v > 8) max = Math.max(max, Math.abs(Math.atan2(car.vy, car.vx)));
+    }
+    return max;
+  };
+  for (const kmh of [40, 60, 90, 130, 180, 240]) {
+    for (const steer of [0.5, 1]) {
+      for (const [gas, brake] of [[true, false], [false, false], [false, true]]) {
+        const slip = maxSlip('W', kmh, steer, gas, brake);
+        assert.ok(slip < 0.25, `W ${kmh} km/h setir ${steer} gas ${gas} rem ${brake}: ${slip}`);
+      }
+    }
+  }
+  assert.ok(maxSlip('M', 90, 0.5, true, false) > 0.8, 'ban kering di genangan harus melintir');
+});
+
+test('Tombol gas: penuh di aspal kering, tertahan di jalan licin dan lebih tertahan saat berbelok', () => {
+  assert.equal(buttonThrottle(1, 20, 0.93, 850), 1);
+  const straight = buttonThrottle(0, 20, 0.65, 850);
+  assert.ok(straight < 1 && buttonThrottle(1, 20, 0.65, 850) < straight * 0.8, `${straight}`);
+  assert.equal(buttonThrottle(0, 70, 0.65, 850), 1, 'di kecepatan tinggi downforce menahan tenaga penuh');
 });

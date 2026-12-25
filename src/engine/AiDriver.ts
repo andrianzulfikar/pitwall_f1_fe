@@ -18,9 +18,9 @@ const DRAG_PER_M = 0.001;
 const ACCEL_MIN_MS2 = 0.4;
 
 /** Profil dihitung untuk beberapa tingkat grip lalu diinterpolasi: rem tetap benar saat grip turun. */
-const GRIP_MIN = 0.7;
+const GRIP_MIN = 0.3;
 const GRIP_STEP = 0.1;
-const GRIP_LEVELS = 5;
+const GRIP_LEVELS = 9;
 const DEFAULT_SAMPLES = 400;
 
 /** Racing line: selisih kelengkungan halus-sempit dan halus-lebar memberi pola luar-dalam-luar. */
@@ -55,6 +55,9 @@ const CREEP_MS = 6;
 /** Di bawah safety car hanya mobil yang nyaris berhenti boleh dilewati. */
 const SC_PASSABLE_MS = 20;
 const MAX_ID = 64;
+
+/** Porsi kemampuan yang datang dari level tim. */
+const TEAM_SKILL_SHARE = 0.6;
 
 export class AiTrack {
   private curvatures: number[] | null = null;
@@ -162,9 +165,10 @@ function hash01(a: number, b: number): number {
 }
 
 /** Kemampuan tetap per pembalap + sedikit naik turun per lap. */
-export function driverForm(id: number, lap: number, out: DriverForm): DriverForm {
-  // 7 dan 13 koprima dengan 20: 20 pembalap tersebar rata dan urutannya beda dari grid
-  const skill = ((id * 7) % 20) / 19;
+/** `rank` = urutan level tim (0 = terbaik .. 19): tim kuat lebih cepat, tapi pembalapnya tetap bervariasi. */
+export function driverForm(id: number, lap: number, out: DriverForm, rank = (id * 7) % 20): DriverForm {
+  // 7 dan 13 koprima dengan 20: 20 pembalap tersebar rata
+  const skill = TEAM_SKILL_SHARE * (1 - rank / 19) + (1 - TEAM_SKILL_SHARE) * (((id * 7) % 20) / 19);
   const braking = ((id * 13) % 20) / 19;
   const day = hash01(id, lap) - 0.5;
   out.pace = 0.983 + 0.028 * skill + 0.004 * day;
