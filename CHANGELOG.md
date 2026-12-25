@@ -5,6 +5,23 @@ crashes, wrong values/config, race conditions, silent failures. Feature work,
 refactors, and performance-only changes are not listed here.
 Reverse-chronological, headings `## FE X.Y.Z (YYYY-MM-DD)`.
 
+## FE 0.0.14 (2026-12-25)
+- **Dua pemain keluar pit bersamaan saling menunggu lebih dari 5 detik.** Akar masalah: tiap layar menaruh lawan di teluk pit yang lebih depan, jadi keduanya melihat mobil di depannya. Perbaikan: pembalap pilihan dikirim ke semua layar, mobil keluar pit sendiri, dan tunggu dibatasi. Tes regresi: `test/pitLane.test.ts`, `test/onlineSync.test.ts`.
+- **Layar putih saat balapan.** Dugaan akar masalah: HP mencabut konteks WebGL karena memori grafis habis. Perbaikan: konteks dipulihkan, kualitas diturunkan, dan pemain mendapat pesan.
+- **Mobil tidak bisa belok saat direm.** Akar masalah: porsi rem depan lebih dari 70% dengan tekanan penuh, jadi ban depan terkunci. Tes regresi: `test/unassisted.test.ts`.
+- **Mobil terlalu cepat rusak.** Tes regresi: `test/simulation.test.ts`.
+- **Nama host berbeda di layar tamu.** Akar masalah: nama dikirim sebelum diacak dengan kode room.
+- **Ban Wet mudah melintir di hujan deras, dan ban kering lebih menggigit daripada ban Wet.** Akar masalah: grip tidak bergantung pada banyaknya air, dan tombol gas selalu menginjak penuh. Perbaikan: grip mengikuti genangan air, dan gas ditahan sebatas grip ban belakang. Tes regresi: `test/unassisted.test.ts`.
+- **Panduan gas/rem menyuruh masuk tikungan terlalu cepat saat hujan.** Akar masalah: hitungannya tidak pernah turun di bawah grip 0,7.
+- **Tombol setir menutupi peta di HP landscape.**
+- **Tombol gigi di HP tidak bekerja selama gas ditahan.** Akar masalah: browser tidak mengirim `click` untuk jari kedua. Perbaikan: gigi berpindah saat tombol disentuh.
+- **Pit otomatis memasang ban yang tidak cocok dengan cuaca.** Tes regresi: `test/simulation.test.ts`.
+- **Lampu merah di pintu keluar pit mengabaikan pemain lain yang sedang lewat.** Tes regresi: `test/pitLane.test.ts`.
+- **Host yang memuat ulang halaman kehilangan status host.** Tes regresi: `test/onlineSync.test.ts`.
+- **Penonton tidak bisa ikut balapan berikutnya, dan pemain baru bisa menggeser pemilik kursi.** Tes regresi: `test/onlineSync.test.ts`.
+- **Memuat simpanan tim lain memilih mobil yang salah.**
+- **Keluar dari balapan online mengganti pilihan ban.**
+
 ## FE 0.0.13 (2026-12-24)
 - **Masuk room yang balapannya sudah selesai langsung ke layar finis, dan tamu tidak ikut balapan ulang host.** Akar masalah: room tetap bertanda "sudah mulai" setelah balapan selesai. Perbaikan: host membuka lagi room saat balapan selesai, dan tamu masuk saat host memulai lagi. Tes regresi: `test/onlineSync.test.ts`.
 - **Pemain yang tidak sempat finis muncul di balapan berikutnya dengan lap lama.** Perbaikan: posisinya tidak lagi dikirim sebagai peserta setelah balapan ditutup. Tes regresi: `test/onlineSync.test.ts`.
