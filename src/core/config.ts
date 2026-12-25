@@ -1,4 +1,4 @@
-export const kAppVersionLabel = 'v0.0.13';
+export const kAppVersionLabel = 'v0.0.15';
 export const kAppEnv = import.meta.env?.MODE === 'production' ? 'prod' : 'local';
 
 /** Jumlah lap balapan: default 5, pilihan sama di menu Single Player & lobi host, dibatasi juga di LobbyFn BE. */
@@ -53,26 +53,8 @@ export const QUALITY_PRESETS: Record<QualityPreset, QualityConfig> = {
   },
 };
 
-export interface TeamDef {
-  id: string;
-  name: string;
-  color: number;
-  roofColor: number;
-  drivers: [string, string];
-}
-
-export const F1_TEAMS: TeamDef[] = [
-  { id: 'volt', name: 'Volt Racing', color: 0x10b981, roofColor: 0x059669, drivers: ['MAR', 'TAN'] },
-  { id: 'apex', name: 'Apex GP', color: 0xef4444, roofColor: 0xdc2626, drivers: ['HOL', 'WES'] },
-  { id: 'cobalt', name: 'Cobalt Works', color: 0x3b82f6, roofColor: 0x2563eb, drivers: ['KIN', 'KLE'] },
-  { id: 'solar', name: 'Solaris F1', color: 0xf97316, roofColor: 0xea580c, drivers: ['ROY', 'VEG'] },
-  { id: 'silver', name: 'Silver Arrow', color: 0x94a3b8, roofColor: 0x64748b, drivers: ['MOR', 'FLO'] },
-  { id: 'viper', name: 'Viper Scuderia', color: 0x84cc16, roofColor: 0x65a30d, drivers: ['DUB', 'NOV'] },
-  { id: 'onyx', name: 'Onyx Motorsport', color: 0x334155, roofColor: 0x1e293b, drivers: ['ALI', 'COS'] },
-  { id: 'azure', name: 'Azure Racing', color: 0x06b6d4, roofColor: 0x0891b2, drivers: ['BRA', 'PAR'] },
-  { id: 'crimson', name: 'Crimson Bull', color: 0x6366f1, roofColor: 0x4f46e5, drivers: ['SIL', 'CRU'] },
-  { id: 'nova', name: 'Nova Haas', color: 0xeab308, roofColor: 0xca8a04, drivers: ['DAS', 'BER'] },
-];
+export { F1_TEAMS, gridIndexOf, shuffleNames } from './teams';
+export type { TeamDef } from './teams';
 
 export const TYRE_COLORS = {
   S: 0xef4444,

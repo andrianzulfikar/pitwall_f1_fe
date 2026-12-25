@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { CIRCUITS } from '../src/engine/circuits';
 import { PIT_BAY_SPACING_M } from '../src/engine/PitBays';
 import { RaceSimulation, RUNOFF_TUNNEL, TUNNEL_WALL_GAP_M } from '../src/engine/RaceSimulation';
+import { inPolygon } from '../src/engine/Scenery';
 import { tunnelSamples } from '../src/engine/Tunnel';
 import { buildSite, buildTrackCurves, planRunoff, Sample, sampleCurve } from '../src/engine/trackLayout';
 
@@ -84,6 +85,13 @@ for (const { data, trackCurve, pitCurve, pitLayout, dense } of loaded) {
       assert.ok(p.z - hw > back || p.z + hw < 20, `ruas di z=${p.z.toFixed(0)} menabrak gedung pit (belakang ${back.toFixed(0)})`);
     }
   });
+
+  if (data.water) {
+    test(`${data.id}: air di luar trek & jalan pit`, () => {
+      const wet = [...dense, ...sampleCurve(pitCurve, 4, false)].filter((p) => inPolygon(data.water!, p.x, p.z));
+      assert.equal(wet.length, 0, `${wet.length} sampel di dalam air`);
+    });
+  }
 
   test(`${data.id}: bentuk mengikuti sirkuit asli`, () => {
     const ref = data.ref!;

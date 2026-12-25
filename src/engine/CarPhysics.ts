@@ -43,8 +43,25 @@ const TYRE_LOAD_SENSITIVITY = 0.1;
 /** Setelan mobil (bukan bantuan): ban belakang lebih lebar & kaku, jadi mobil cenderung understeer sampai pemain memancing ekornya. */
 const REAR_MU = 1.25;
 const REAR_PEAK_SLIP_RAD = (3.6 * Math.PI) / 180;
-/** Rem depan sedikit lebih kuat dari porsi bebannya, supaya roda depan yang mengunci lebih dulu. */
-const BRAKE_FRONT_BIAS = 0.12;
+/**
+ * Brake balance (porsi depan). Di atas 60% roda depan mengunci lebih dulu dan mobil tidak mau belok, di bawah 54% ekornya
+ * yang mengunci. Brake migration: pedal penuh lebih ke depan, bergeser ke belakang saat pedal dilepas menuju tikungan.
+ */
+const BRAKE_BIAS_FULL = 0.6;
+const BRAKE_BIAS_LIGHT = 0.55;
+/** Cakram karbon: kapasitas panas per as (J/°C), pendinginan per detik (diam + per m/s), dan daya gigit menurut suhu. */
+const DISC_HEAT_FRONT = 3300;
+const DISC_HEAT_REAR = 2500;
+const DISC_COOL_BASE = 0.015;
+const DISC_COOL_PER_MS = 0.0006;
+const DISC_AIR_C = 30;
+const DISC_START_C = 450;
+const DISC_COLD_C = 100;
+const DISC_WORK_C = 350;
+const DISC_FADE_C = 1000;
+const DISC_COLD_BITE = 0.65;
+const DISC_FADE_PER_C = 0.00125;
+const DISC_FADE_BITE = 0.75;
 export const PEAK_SLIP_RAD = (4.5 * Math.PI) / 180;
 const PEAK_SLIP_RATIO = 0.1;
 /** Grip yang tersisa saat ban sudah meluncur (roda terkunci / spin). */
@@ -92,13 +109,24 @@ const TRACTION_FLOOR_GRIP_SHARE = 0.8;
 const TRACTION_FLOOR_STEER_FULL = 0.2;
 
 // Rem & pedal
-/** Rem penuh mulai mengunci roda di bawah ~150 km/h, saat downforce tinggal sedikit. */
+/** Rem penuh mulai mengunci roda di bawah ~110 km/h, saat downforce tinggal sedikit. */
 const BRAKE_MAX_N = 26_000;
 /** Laju kaki menekan / melepas pedal (per detik). Tombol hanya 0/1, jadi ketukan = pedal sebagian. */
 const THROTTLE_RATE_IN = 2.2;
 const THROTTLE_RATE_OUT = 6;
-const BRAKE_RATE_IN = 6;
+const BRAKE_RATE_IN = 10;
 const BRAKE_RATE_OUT = 10;
+/** Kaki kanan untuk tombol rem 0/1 (sentuh & keyboard): tekanan di kecepatan rendah, laju tekanan penuh, porsi yang dilepas saat setir penuh. */
+const FOOT_LOW_SPEED = 0.62;
+const FOOT_FULL_MS = 45;
+const FOOT_TRAIL_OFF = 0.45;
+/** Kaki di pedal gas: mulai menahan di bawah grip ini, penuh menahan sejauh BLEND di bawahnya. */
+const FOOT_DRY_GRIP = 0.85;
+const FOOT_DRY_BLEND = 0.1;
+const FOOT_MIN_GRIP = 0.6;
+/** Porsi grip belakang yang dipakai menikung pada setir penuh, dan cadangan untuk perpindahan beban. */
+const FOOT_LATERAL_SHARE = 0.9;
+const FOOT_MARGIN = 0.9;
 /** Mundur: rem ditekan lagi setelah mobil berhenti. */
 const REVERSE_ACCEL_MS2 = 4;
 const REVERSE_TOP_MS = 25 / 3.6;
@@ -183,6 +211,9 @@ export interface CarState {
   reverseArmed: boolean;
   /** Porsi gaya rem di as depan (brake balance) pada pengereman terakhir. */
   brakeFrontShare: number;
+  /** Suhu cakram rem (°C) as depan & belakang. */
+  discFrontC: number;
+  discRearC: number;
   /** Nilai terakhir yang ditulis ke DriverState; beda = diubah pihak lain (tabrakan, pagar, dsb). */
   lastSpeedKmh: number;
   lastLateral: number;
@@ -192,7 +223,7 @@ export interface CarState {
 export function createCarState(): CarState {
   return {
     id: -1, vx: 0, vy: 0, yawRate: 0, psi: 0, steer: 0, delta: 0, gear: 1, rpm: IDLE_RPM, shiftTimer: 0,
-    drs: false, axG: 0, ayG: 0, pitch: 0, roll: 0, gripUsage: 0, throttle: 0, brake: 0, slideFront: 0, slideRear: 0, reverse: false, reverseArmed: false, brakeFrontShare: 0.5, lastSpeedKmh: 0, lastLateral: 0, lastHeading: 0,
+    drs: false, axG: 0, ayG: 0, pitch: 0, roll: 0, gripUsage: 0, throttle: 0, brake: 0, slideFront: 0, slideRear: 0, reverse: false, reverseArmed: false, brakeFrontShare: 0.5, discFrontC: DISC_START_C, discRearC: DISC_START_C, lastSpeedKmh: 0, lastLateral: 0, lastHeading: 0,
   };
 }
 
@@ -331,6 +362,38 @@ export function maxLateralAccel(speedMs: number, grip: number, massKg: number): 
 const approach = (value: number, target: number, rateIn: number, rateOut: number, dt: number): number =>
   value + clamp(target - value, -rateOut * dt, rateIn * dt);
 
+/** Daya gigit cakram karbon: lemah saat dingin, penuh di jendela kerjanya, lalu fading. */
+export function discBite(tempC: number): number {
+  if (tempC < DISC_WORK_C) return DISC_COLD_BITE + (1 - DISC_COLD_BITE) * clamp((tempC - DISC_COLD_C) / (DISC_WORK_C - DISC_COLD_C), 0, 1);
+  return Math.max(DISC_FADE_BITE, 1 - Math.max(0, tempC - DISC_FADE_C) * DISC_FADE_PER_C);
+}
+
+const discTemp = (tempC: number, powerW: number, capacity: number, speed: number, dt: number): number =>
+  tempC + (powerW / capacity - (tempC - DISC_AIR_C) * (DISC_COOL_BASE + DISC_COOL_PER_MS * speed)) * dt;
+
+/**
+ * Injakan gas dari tombol yang hanya 0/1: di jalan licin kaki menahan gas sebatas sisa grip roda belakang, di aspal
+ * kering tetap penuh. Kaki mengira ban masih cocok dengan cuacanya, jadi ban kering di genangan tetap bisa spin.
+ */
+export function buttonThrottle(steer: number, speedMs: number, grip: number, massKg: number): number {
+  const slippery = clamp((FOOT_DRY_GRIP - grip) / FOOT_DRY_BLEND, 0, 1);
+  if (slippery === 0) return 1;
+  const w = wheelLoads(massKg, downforceN(speedMs, false), 0, 0);
+  const peak = Math.max(grip, FOOT_MIN_GRIP) * REAR_MU * 2 * tyrePeakN(w[2]) * PEAK_LONG;
+  const room = ellipseRemainder(peak, peak * FOOT_LATERAL_SHARE * Math.min(1, Math.abs(steer))) * FOOT_MARGIN;
+  const engine = Math.min(MAX_DRIVE_N, (ICE_POWER_W + MGUK_POWER_W) / Math.max(speedMs, 8));
+  return 1 + (Math.min(1, (room / engine) ** (1 / PEDAL_CURVE)) - 1) * slippery;
+}
+
+/**
+ * Tekanan pedal dari tombol rem yang hanya 0/1, seperti kaki pembalap: penuh di kecepatan tinggi, dikurangi saat downforce
+ * habis, dan dilepas bertahap saat setir dibelokkan (trail braking). Bukan ABS: roda tetap mengunci bila gripnya kurang.
+ */
+export function buttonBrake(steer: number, speedMs: number, grip: number): number {
+  const bySpeed = FOOT_LOW_SPEED + (1 - FOOT_LOW_SPEED) * Math.min(1, speedMs / FOOT_FULL_MS);
+  return clamp(bySpeed * (1 - FOOT_TRAIL_OFF * Math.min(1, Math.abs(steer))) * Math.min(1, grip), 0, 1);
+}
+
 /** Mundur baru aktif bila rem dilepas lalu ditekan lagi saat mobil sudah diam; gas mengembalikannya ke maju. */
 function updateReverse(car: CarState, input: CarInput): void {
   if (input.throttle > 0) car.reverse = false;
@@ -444,17 +507,26 @@ export function stepCar(car: CarState, input: CarInput, env: CarEnv, dt: number)
 
   let fxF = 0;
   let fxR = 0;
+  let heatF = 0;
+  let heatR = 0;
   let resist = dragN(speed, car.drs) + ROLLING_RESISTANCE * (loadF + loadR) + env.dragPerS * speed * m;
   if (car.reverse) {
     if (v > -REVERSE_TOP_MS) fxR = -REVERSE_ACCEL_MS2 * m * input.brake;
   } else {
     if (car.brake > 0) {
-      // Dibagi menurut beban; porsi belakang sebagian lewat MGU-K (mengisi baterai)
+      // Depan hidrolik murni. Belakang brake-by-wire: MGU-K memanen dulu, sisanya cakram, jadi totalnya tetap sesuai pedal
       const demand = BRAKE_MAX_N * car.brake;
-      car.brakeFrontShare = Math.min(1, loadF / (loadF + loadR) + BRAKE_FRONT_BIAS);
-      fxF = -forward * demand * car.brakeFrontShare;
-      fxR = -forward * demand * (1 - car.brakeFrontShare);
-      if (speed > 1) env.battery = Math.min(100, env.battery + ERS_BRAKE_CHARGE_PER_S * car.brake * dt);
+      const bias = BRAKE_BIAS_LIGHT + (BRAKE_BIAS_FULL - BRAKE_BIAS_LIGHT) * car.brake;
+      const rear = demand * (1 - bias);
+      const harvest = env.battery < 100 && speed > 1 ? Math.min(rear, MGUK_POWER_W / speed) : 0;
+      const front = demand * bias * discBite(car.discFrontC);
+      const rearDisc = (rear - harvest) * discBite(car.discRearC);
+      car.brakeFrontShare = front / (front + harvest + rearDisc);
+      fxF = -forward * front;
+      fxR = -forward * (harvest + rearDisc);
+      heatF = front * speed;
+      heatR = rearDisc * speed;
+      env.battery = Math.min(100, env.battery + ((ERS_BRAKE_CHARGE_PER_S * harvest * speed) / MGUK_POWER_W) * dt);
     }
     if (car.throttle > 0) fxR += driveForce(car, car.throttle, env, dt);
     else {
@@ -466,6 +538,9 @@ export function stepCar(car: CarState, input: CarInput, env: CarEnv, dt: number)
   if (overKmh >= 0 && fxR > 0) fxR = 0;
   if (overKmh > 1) resist += LIMITER_BRAKE_N;
 
+  // Roda terkunci tidak menggesek cakram, hanya menggerus ban
+  car.discFrontC = discTemp(car.discFrontC, heatF * (1 - car.slideFront), DISC_HEAT_FRONT, speed, dt);
+  car.discRearC = discTemp(car.discRearC, heatR * (1 - car.slideRear), DISC_HEAT_REAR, speed, dt);
   car.slideFront = nextSlide(car.slideFront, fxF, peakF, dt);
   car.slideRear = nextSlide(car.slideRear, fxR, peakR, dt);
   // Roda spin masih berputar maju (gaya samping tersisa); roda terkunci hanya terseret

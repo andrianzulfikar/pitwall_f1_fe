@@ -83,7 +83,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number, tyreRows: 
   buildTrackBridges(group, trackCurve, data, disposables);
   buildTunnel(group, data, trackCurve, disposables);
   if (data.harborWater) buildMonaco(group, data, site, stands, disposables);
-  else buildTrees(group, site, stands, treeCount * (data.alpine ? 5 : 3), disposables);
+  else if (!data.desert) buildTrees(group, site, stands, treeCount * (data.alpine ? 5 : 3), disposables);
   buildMountains(group, data, bounds, disposables);
 
   // Sebelum mobil: hanya material lingkungan yang ikut peta cahaya malam

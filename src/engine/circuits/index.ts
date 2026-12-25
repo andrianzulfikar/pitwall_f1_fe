@@ -4,8 +4,26 @@ import silverstone from './silverstone.json';
 import spa from './spa.json';
 import suzuka from './suzuka.json';
 import redbullring from './redbullring.json';
+import interlagos from './interlagos.json';
+import hungaroring from './hungaroring.json';
+import barcelona from './barcelona.json';
+import shanghai from './shanghai.json';
+import singapore from './singapore.json';
+import bahrain from './bahrain.json';
 
-export type CircuitId = 'monza' | 'monaco' | 'silverstone' | 'spa' | 'suzuka' | 'redbullring';
+export type CircuitId =
+  | 'monza'
+  | 'monaco'
+  | 'silverstone'
+  | 'spa'
+  | 'suzuka'
+  | 'redbullring'
+  | 'interlagos'
+  | 'hungaroring'
+  | 'barcelona'
+  | 'shanghai'
+  | 'singapore'
+  | 'bahrain';
 
 export interface CircuitCameraPreset {
   pos: number[];
@@ -31,6 +49,8 @@ export interface CircuitConfig {
   harborWater?: boolean;
   /** Pegunungan Alpen: cemara lebih rapat dan bukit hijau dekat sirkuit. */
   alpine?: boolean;
+  /** Gurun: tanah pasir, tanpa hutan, bukit pasir rendah di cakrawala. */
+  desert?: boolean;
   /** Elevasi = bukit (tanah ikut naik), bukan jembatan berpagar. */
   hills?: boolean;
   /** Kedalaman paddock di belakang gedung pit (m); sirkuit sempit tanpa motorhome & truk. */
@@ -53,4 +73,10 @@ export const CIRCUITS: Record<CircuitId, CircuitConfig> = {
   spa: spa as CircuitConfig,
   suzuka: suzuka as CircuitConfig,
   redbullring: redbullring as CircuitConfig,
+  interlagos: interlagos as CircuitConfig,
+  hungaroring: hungaroring as CircuitConfig,
+  barcelona: barcelona as CircuitConfig,
+  shanghai: shanghai as CircuitConfig,
+  singapore: singapore as CircuitConfig,
+  bahrain: bahrain as CircuitConfig,
 };

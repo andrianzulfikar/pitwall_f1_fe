@@ -1,6 +1,6 @@
 {
-  "name": "Pitwall F1 — 3D Strategy Manager",
-  "short_name": "Pitwall F1",
+  "name": "PitRace",
+  "short_name": "PitRace",
   "start_url": "/",
   "display": "fullscreen",
   "orientation": "landscape",

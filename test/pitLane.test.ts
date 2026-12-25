@@ -162,14 +162,15 @@ for (const data of Object.values(CIRCUITS)) {
     assert.equal(hits, 0);
   });
 
-  test(`${data.id}: pemain diam di pintu keluar, mobil di belakang berhenti lalu jalan lagi`, () => {
+  test(`${data.id}: pemain mengerem di jalan pit, mobil di belakang berhenti lalu jalan lagi`, () => {
     const c = circuitSim(data);
     const [me, ...rest] = [c.sim.drivers[0], ...c.sim.drivers.slice(1, 6)];
     c.sim.drivers = [me, ...rest];
     c.sim.manualDriveEnabled = true;
     c.sim.manualDriverId = me.id;
     me.pitState = 'pit_out';
-    me.pitT = 0.6;
+    me.pitT = 0.7;
+    c.sim.setManualInput(me.id, 0, 0, 1);
     rest.forEach((d, i) => approach(c.sim, d, 40 + i * 15));
     for (let sec = 0; sec < 90; sec += DT) {
       c.sim.step(DT);
@@ -233,3 +234,76 @@ for (const data of Object.values(CIRCUITS)) {
     }
   });
 }
+
+/** Dua perangkat, masing-masing menyetir mobilnya sendiri dan melihat yang lain lewat laporan tiap 250 ms + tunda jaringan. */
+/** `views[i]` = [tim sendiri, tim lawan] di layar perangkat i; bisa berbeda antar layar. */
+function twoDevices(views: Array<[number, number]>, startGapSec: number) {
+  const devices = views.map(([team, peerTeam], i) => {
+    const { sim } = circuitSim(CIRCUITS.monza);
+    const me = sim.drivers.find((d) => d.teamIndex === team)!;
+    const peer = sim.drivers.find((d) => d.teamIndex === peerTeam && d !== me)!;
+    sim.drivers = [me, peer];
+    sim.manualDriveEnabled = true;
+    sim.setManualInput(me.id, 0, 1, 0);
+    peer.isRemotePeer = true;
+    for (const d of [me, peer]) {
+      d.pitState = 'pit_box';
+      d.pitT = d.targetPitT = sim.pitBoxT(d);
+      d.pitTimer = 1 + (d === me ? i : 1 - i) * startGapSec;
+    }
+    return { sim, me, peer, mail: [] as Array<{ at: number; state: PitState; t: number; kmh: number; trackT: number }>, outSec: Infinity };
+  });
+  for (let n = 0; n * DT < 40; n++) {
+    const sec = n * DT;
+    if (n % 5 === 0) {
+      devices.forEach(({ sim, me }, i) => {
+        devices[1 - i].mail.push({ at: sec + 0.3, state: me.pitState, t: sim.toSharedPitT(me), kmh: me.speedKmh, trackT: me.trackT });
+      });
+    }
+    for (const dev of devices) {
+      while (dev.mail[0]?.at <= sec) {
+        const r = dev.mail.shift()!;
+        dev.peer.speedKmh = r.kmh;
+        dev.peer.targetTrackT = r.trackT;
+        if (r.state === 'track' && dev.peer.pitState !== 'track') dev.peer.trackT = r.trackT;
+        dev.sim.syncPeerPit(dev.peer, r.state, r.t);
+      }
+      dev.sim.step(DT);
+      if (dev.me.pitState === 'track') dev.outSec = Math.min(dev.outSec, sec);
+    }
+  }
+  return devices.map((d) => d.outSec);
+}
+
+test('Lampu keluar pit tetap merah untuk pemain lain yang sedang lewat, tidak untuk laporan basi', () => {
+  const { sim } = circuitSim(CIRCUITS.monza);
+  const [me, , other] = sim.drivers;
+  const s = sim as unknown as { pitExitBlocked(d: typeof me): boolean; pitExitLaneOffset: number };
+  Object.assign(me, { pitState: 'pit_out', pitT: 0.97, speedKmh: 0, pitHeldSec: 10 });
+  Object.assign(other, { isRemotePeer: true, speedKmh: 250, laneOffset: s.pitExitLaneOffset });
+  sim.drivers = [me, other];
+  const blockedSomewhere = () => {
+    for (let m = 0; m < 600; m += 10) {
+      other.trackT = (sim.pitExitT - m / sim.circuitLengthMeters + 1) % 1;
+      if (s.pitExitBlocked(me)) return true;
+    }
+    return false;
+  };
+  assert.equal(blockedSomewhere(), true);
+  other.peerStale = true;
+  assert.equal(blockedSomewhere(), false);
+});
+
+test('Dua pemain keluar dari teluk bersamaan: tidak ada yang tertahan di jalan pit kosong', () => {
+  // Mobil sendirian di jalan pit sebagai pembanding: teluk paling awal, ~210 m sampai pintu keluar
+  const alone = Math.min(...twoDevices([[0, 9], [9, 0]], 30));
+  const same = ([[0, 1], [0, 4], [0, 9], [2, 2]] as Array<[number, number]>).map(([a, b]): Array<[number, number]> => [[a, b], [b, a]]);
+  // Tiap layar menaruh pemain lain di teluk yang berbeda: keduanya melihat lawan di depannya
+  const crossed: Array<[number, number]> = [[0, 1], [0, 1]];
+  for (const teams of [...same, crossed]) {
+    for (const gap of [0, 0.4, 1]) {
+      const out = twoDevices(teams, gap);
+      out.forEach((sec, i) => assert.ok(sec - i * gap - alone < 5, `tim ${teams.join(' | ')} selisih ${gap}: keluar ${out.map((s) => s.toFixed(1))} dtk, sendirian ${alone.toFixed(1)}`));
+    }
+  }
+});
