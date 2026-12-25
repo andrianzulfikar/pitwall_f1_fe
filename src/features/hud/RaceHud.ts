@@ -178,12 +178,7 @@ export class RaceHud {
   }
 
   private renderRacePhaseOverlays(standings: DriverState[]): void {
-    const formation = this.sim.racePhase === 'formation';
-    this.startOverlay.classList.toggle('formation', formation);
-    if (formation) {
-      this.startOverlay.classList.remove('hidden');
-      this.startLabel.textContent = t('Lap formasi, balapan mulai setelah {s} detik', { s: this.sim.formationSecondsLeft() });
-    } else if (this.sim.racePhase === 'countdown' || this.sim.lightsOutTimer > 0) {
+    if (this.sim.racePhase === 'countdown' || this.sim.lightsOutTimer > 0) {
       this.startOverlay.classList.remove('hidden');
       const isGo = this.sim.racePhase === 'racing';
       this.fiaLightEls.forEach((el, idx) => {

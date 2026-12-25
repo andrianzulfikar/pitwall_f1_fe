@@ -45,6 +45,7 @@ import { CIRCUITS, CircuitId } from './circuits';
 import { autoGearFor, wrapAngle } from './CarPhysics';
 import { Cockpit, COCKPIT_EYE, COCKPIT_MIRROR, COCKPIT_PITCH_RAD } from './Cockpit';
 import { GuideArrows } from './GuideArrows';
+import { createRain, rainIntensity } from './Rain';
 import { pitCarPosition, PIT_QUEUE_M } from './PitBays';
 import { PitCrew } from './PitCrew';
 import { ATMOSPHERE, createSky } from './Sky';
@@ -85,6 +86,7 @@ export class SceneManager {
   private hemiLight!: THREE.HemisphereLight;
   private sunLight!: THREE.DirectionalLight;
   private readonly sky = createSky();
+  private readonly rain = createRain();
   private readonly sunDir = new THREE.Vector3(0, 1, 0);
   private readonly shadowRight = new THREE.Vector3();
   private readonly shadowUp = new THREE.Vector3();
@@ -104,19 +106,6 @@ export class SceneManager {
   private readonly guideArrows = new GuideArrows();
   /** Panah gas/rem di racing line untuk mobil yang difokus; diatur main.ts tiap frame. */
   public showGuide = false;
-  private introActive = false;
-  private introElapsed = 0;
-  private introDuration = 10;
-  private onIntroComplete?: () => void;
-
-  public startCinematicIntro(durationSec = 10, onComplete?: () => void): void {
-    this.introActive = true;
-    this.introElapsed = 0;
-    this.introDuration = Math.max(1, durationSec);
-    this.onIntroComplete = onComplete;
-    this.isTransitioning = false;
-  }
-
   // Pooled spark particles untuk efek tabrakan (zero-allocation)
   private readonly sparkCount = 32;
   private readonly sparkMesh: THREE.InstancedMesh;
@@ -169,7 +158,7 @@ export class SceneManager {
     this.onFrame = onFrame;
 
     this.scene.fog = new THREE.Fog(0xffffff, 600, 6500);
-    this.scene.add(this.sky.mesh, this.guideArrows.mesh);
+    this.scene.add(this.sky.mesh, this.guideArrows.mesh, this.rain.mesh);
 
     this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.5, 6000);
     this.rearCamera = new THREE.PerspectiveCamera(58, 240 / 72, 0.5, 450);
@@ -631,6 +620,7 @@ export class SceneManager {
       this.updateCockpit();
       this.updateCamera(dt);
       this.followShadow();
+      this.updateRain(dt);
       this.renderer.render(this.scene, this.camera);
       if (this.currentPreset === 'onboard' || this.cockpitCar) {
         this.renderRearMirror3D();
@@ -933,6 +923,8 @@ export class SceneManager {
     };
 
     const inCockpit = this.cockpitCar !== null;
+    // Kotak hujan mengikuti kamera utama, jadi tidak digambar di spion
+    this.rain.mesh.visible = false;
     renderSlot(inCockpit ? this.cockpitMirrorRect(car.mesh, -1, canvasBox) : hudRect('rearMirrorLeft'), -1);
     renderSlot(inCockpit ? this.cockpitMirrorRect(car.mesh, 1, canvasBox) : hudRect('rearMirrorRight'), 1);
 
@@ -951,9 +943,22 @@ export class SceneManager {
     return { left, bottom, width: ((this._delta.x + 1) / 2) * canvas.width - left, height: bottom - top };
   }
 
+  /** Hujan mengikuti simulasi: beku saat jeda, tidak turun di dalam terowongan untuk kamera yang menempel mobil. */
+  private updateRain(dt: number): void {
+    const sim = this.simulation;
+    const online = sim.onlineDriverId !== null || sim.onlineSpectating;
+    const preset = this.currentPreset;
+    let covered = false;
+    if (preset === 'follow' || preset === 'onboard' || preset === 'cockpit' || preset === 'chase') {
+      for (const d of sim.drivers) if (d.id === this.focusDriverId) covered = sim.isInTunnel(d.trackT);
+    }
+    this.rain.update(!online && sim.speedMultiplier <= 0 ? 0 : dt, this.camera, rainIntensity(sim.rainPct), this.quality);
+    if (covered) this.rain.mesh.visible = false;
+  }
+
   private updateGuide(): void {
     const d = this.simulation.drivers.find((x) => x.id === this.focusDriverId);
-    this.guideArrows.mesh.visible = this.showGuide && !this.introActive && d !== undefined;
+    this.guideArrows.mesh.visible = this.showGuide && d !== undefined;
     if (d && this.guideArrows.mesh.visible) {
       this.guideArrows.update(d.trackT, d.speedKmh / 3.6, (t) => this.simulation.guideSpeed(d, t));
     }
@@ -961,7 +966,7 @@ export class SceneManager {
 
   /** Pasang interior ke mobil fokus saat kamera kokpit aktif, kembalikan bodinya saat tidak. */
   private updateCockpit(): void {
-    const active = this.currentPreset === 'cockpit' && !this.introActive;
+    const active = this.currentPreset === 'cockpit';
     const car = active ? (this.circuit.cars.find((c) => c.id === this.focusDriverId) ?? this.circuit.cars[0]) : null;
     if ((car?.mesh ?? null) !== this.cockpitCar) {
       const setShell = (mesh: THREE.Group | null, visible: boolean) => {
@@ -986,50 +991,6 @@ export class SceneManager {
   }
 
   private updateCamera(dt: number): void {
-    if (this.introActive) {
-      this.introElapsed += dt;
-      const p = Math.min(1, this.introElapsed / this.introDuration);
-      const ease = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
-
-      const car = this.circuit.cars.find((c) => c.id === this.focusDriverId) ?? this.circuit.cars[0];
-      const driver = this.simulation.drivers.find((d) => d.id === car.id);
-      const t = driver?.trackT ?? 0;
-      this.circuit.trackCurve.getTangentAt(t, this._tangent).normalize();
-
-      const onboardX = car.mesh.position.x + this._tangent.x * ONBOARD_FORWARD_M;
-      const onboardY = car.mesh.position.y + ONBOARD_UP_M;
-      const onboardZ = car.mesh.position.z + this._tangent.z * ONBOARD_FORWARD_M;
-
-      const birdX = car.mesh.position.x + Math.sin(p * Math.PI) * 38;
-      const birdY = car.mesh.position.y + 145;
-      const birdZ = car.mesh.position.z + Math.cos(p * Math.PI) * 38;
-
-      this.camera.position.set(
-        birdX + (onboardX - birdX) * ease,
-        birdY + (onboardY - birdY) * ease,
-        birdZ + (onboardZ - birdZ) * ease
-      );
-      const targetFov = 48 + (65 - 48) * ease;
-      if (Math.abs(this.camera.fov - targetFov) > 0.1) {
-        this.camera.fov = targetFov;
-        this.camera.updateProjectionMatrix();
-      }
-      this.controls.target.set(
-        car.mesh.position.x + this._tangent.x * (ONBOARD_LOOK_AHEAD_M * ease),
-        car.mesh.position.y + ONBOARD_LOOK_UP_M * ease,
-        car.mesh.position.z + this._tangent.z * (ONBOARD_LOOK_AHEAD_M * ease)
-      );
-      // lookAt, bukan controls.update(): batas maxPolarAngle akan mengangkat kamera onboard
-      this.camera.lookAt(this.controls.target);
-
-      if (p >= 1) {
-        this.introActive = false;
-        this.setCameraPreset('onboard');
-        this.onIntroComplete?.();
-      }
-      return;
-    }
-
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     }
@@ -1154,6 +1115,7 @@ export class SceneManager {
     document.removeEventListener('visibilitychange', this.handleVisibility);
     this.controls.dispose();
     this.sky.dispose();
+    this.rain.dispose();
     this.cockpit.dispose();
     this.guideArrows.dispose();
     this.sparkMesh.geometry.dispose();

@@ -57,16 +57,16 @@ const EN: Record<string, string> = {
   'Untuk pengalaman balap penuh di Android Chrome, gunakan mode landscape.':
     'For the full racing view on Android Chrome, play in landscape.',
   'Aktifkan Fullscreen Landscape': 'Go fullscreen in landscape',
-  'Kamu finis P{pos}. Menunggu {n} pemain lain, paling lama {s} detik.': 'You finished P{pos}. Waiting up to {s}s for {n} more player(s).',
-  'Balapan ditutup dalam {s} detik.': 'The race closes in {s}s.',
   'Tidak bisa ganti mobil selama balapan online.': 'You can\'t switch cars during an online race.',
-  'KERUSAKAN BERAT! Masuk pit sekarang.': 'Heavy damage! Pit now.',
   'Sirkuit': 'Circuit',
   'Lawan 19 pembalap AI, tanpa internet': 'Race 19 AI drivers, no internet needed',
   'Buat room dan undang teman': 'Create a room and invite friends',
   'Balapan lagi': 'Race again',
+  'Mulai balapan': 'Start race',
+  'Kembali': 'Back',
+  'Finis, menunggu pemain lain': 'Finished, waiting for others',
+  'Balapan segera ditutup': 'Race closing soon',
   'Kembali ke room': 'Back to the room',
-  'Lap formasi, balapan mulai setelah {s} detik': 'Formation lap, race starts in {s}s',
   'HP kehabisan memori grafis. Gambar sedang dipulihkan, balapan tetap berjalan.':
     'Your phone ran out of graphics memory. The picture is coming back and the race is still running.',
   'Muat ulang game': 'Reload the game',
@@ -148,10 +148,6 @@ const EN: Record<string, string> = {
   'Simpanan tidak bisa dimuat saat balapan online.': 'You can\'t load a save during an online race.',
   'Mobil dibawa ke pit otomatis. Kemudi kembali ke kamu setelah servis.': 'The car is driving itself to the pits. You get the wheel back after the stop.',
   'Cuaca dan Safety Car tidak bisa diubah selama balapan online.': 'You can\'t change the weather or the Safety Car during an online race.',
-  'Ban habis! Mobil dibawa ke pit otomatis.': 'Tyres are gone! The car is driving itself to the pits.',
-  'Ban lepas! Mobil dibawa ke pit otomatis.': 'Wheel off! The car is driving itself to the pits.',
-  'Integritas {pct}%! Mobil dibawa ke pit otomatis.': 'Integrity {pct}%! The car is driving itself to the pits.',
-  'Pintu pit {m} m lagi, ambil sisi kanan.': 'Pit entry in {m} m, keep right.',
   '{rooms} Room Aktif · {users} Online': '{rooms} active rooms · {users} online',
 
   // Lobi online

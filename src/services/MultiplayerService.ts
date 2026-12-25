@@ -100,6 +100,8 @@ export class MultiplayerService {
   private httpPollTimer: number | null = null;
   private httpSyncTimer: number | null = null;
   private httpPeerSlots = new Map<string, number>();
+  /** Grid bersama balapan ini (`at` = waktu server ditetapkan); dikirim ulang tiap sync supaya bertahan saat host keluar. */
+  private grid: { order: number[]; at: number } | null = null;
   /** Selisih jam server − jam lokal (ms), dari sampel dengan RTT terkecil. */
   private serverOffsetMs = 0;
   private bestRttMs = Infinity;
@@ -406,6 +408,8 @@ export class MultiplayerService {
         const lead = myDriver.pitState === 'track' ? sim.progressPerSec(speedKmh) * (Number.isFinite(this.bestRttMs) ? this.bestRttMs / 2000 : 0) : 0;
         // Balapan ditutup sebelum mobil ini finis: posisi lamanya tidak boleh terbaca sebagai peserta balapan berikutnya
         const missedFinish = sim.racePhase === 'finished' && !myDriver.finishedAt;
+        // Milik balapan sebelumnya (mis. sebelum restart) tidak dikirim lagi
+        const held = this.grid && this.gridInThisRace(this.grid.at, sim) ? this.grid : null;
         const res = await fetch(`${this.apiUrl}/lobby/sync`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -426,6 +430,8 @@ export class MultiplayerService {
             pitState: myDriver.pitState,
             pitT: sim.toSharedPitT(myDriver),
             finishedAt: myDriver.finishedAt ? Math.round(myDriver.finishedAt + this.serverOffsetMs) : 0,
+            formationAt: myDriver.formationAt ? Math.round(myDriver.formationAt + this.serverOffsetMs) : 0,
+            ...(held && { grid: held.order, gridAt: held.at }),
           }),
         });
         if (!res.ok) return;
@@ -445,6 +451,9 @@ export class MultiplayerService {
             updatedAt?: number;
             finishedAt?: number;
             driverId?: number;
+            formationAt?: number;
+            grid?: number[];
+            gridAt?: number;
           }>;
           serverNow?: number;
         };
@@ -453,12 +462,12 @@ export class MultiplayerService {
         this.noteServerTime(data.serverNow, sentAt);
         const peers = (data.peers ?? []).filter((p) => p.lap !== SPECTATOR_LAP);
 
-        if (sim.racePhase === 'formation' || sim.racePhase === 'countdown') {
-          // Lap formasi & hitung mundur disamakan ke waktu server saat host menekan Mulai Balapan
+        if (sim.racePhase === 'formation') {
+          // Lap formasi disamakan ke waktu server saat host menekan Mulai Balapan
           const startedAt = this.getRoomStartedAt(roomCode);
           if (startedAt > 0 && this.clockSynced()) {
             this.usedStartedAt = startedAt;
-            sim.alignCountdown((this.serverNow() - startedAt) / 1000);
+            sim.alignFormation((this.serverNow() - startedAt) / 1000);
           }
         }
         // Pemain yang masih di layar finis balapan sebelumnya belum ikut balapan ini
@@ -520,6 +529,10 @@ export class MultiplayerService {
           drv.targetLaneOffset = peer.laneOffset;
           drv.speedKmh = peer.speedKmh;
           drv.lap = peer.lap;
+          if (sim.racePhase === 'formation' || sim.racePhase === 'countdown') {
+            const doneAt = peer.formationAt ? peer.formationAt - this.serverOffsetMs : 0;
+            drv.formationAt = doneAt && doneAt >= sim.raceStartedAt ? doneAt : undefined;
+          }
           // Waktu finis dari server supaya urutan sama di semua layar; tanpa itu pakai saat finisnya terlihat di sini
           if (peer.lap <= sim.totalLaps) drv.finishedAt = undefined;
           else drv.finishedAt = peer.finishedAt ? peer.finishedAt - this.serverOffsetMs : (drv.finishedAt ?? Date.now());
@@ -538,6 +551,7 @@ export class MultiplayerService {
             onPeerColor?.(drv.id, peer.carColor);
           }
         }
+        this.syncGrid(sim, roomCode, data.peers ?? [], remotePeers.map((p) => p.sessionId), spectating);
         onPeersCount?.(peers.length);
       } catch {
         // Ignore transient network errors during sync
@@ -549,6 +563,38 @@ export class MultiplayerService {
     void tick();
     const timer = window.setInterval(() => void tick(), 250);
     this.httpSyncTimer = timer;
+  }
+
+  private gridInThisRace(at: number, sim: RaceSimulation): boolean {
+    return at - this.serverOffsetMs >= sim.raceStartedAt;
+  }
+
+  /**
+   * AI disimulasikan sendiri di tiap layar, jadi urutan tibanya beda: satu grid dipakai bersama. Diambil dari baris host,
+   * lalu sessionId terkecil; kalau belum ada, pemimpin (host yang ikut balapan, atau sessionId pemain terkecil) menetapkannya.
+   */
+  private syncGrid(sim: RaceSimulation, roomCode: string, rows: Array<{ sessionId: string; grid?: number[]; gridAt?: number }>, peerIds: string[], spectating: boolean): void {
+    if (sim.racePhase !== 'formation' && sim.racePhase !== 'countdown') return;
+    const hostId = this.lastRooms.find((r) => r.roomCode === roomCode)?.hostSessionId ?? '';
+    const rank = (id: string) => (id === hostId ? '' : id);
+    // Hanya baris host dan peserta balapan ini; penonton tidak ikut menentukan grid
+    const trusted = new Set([hostId, this.httpSessionId, ...peerIds]);
+    const shared = rows
+      .filter((r) => trusted.has(r.sessionId) && Array.isArray(r.grid) && r.gridAt && this.gridInThisRace(r.gridAt, sim))
+      .sort((a, b) => (rank(a.sessionId) < rank(b.sessionId) ? -1 : 1))[0];
+    let next = shared ? { order: shared.grid!, at: shared.gridAt! } : this.grid && this.gridInThisRace(this.grid.at, sim) ? this.grid : null;
+    if (!next && !spectating) {
+      const players = [this.httpSessionId, ...peerIds].sort();
+      const leader = players.includes(hostId) ? hostId : players[0];
+      const order = leader === this.httpSessionId ? sim.formationResult() : null;
+      if (order) next = { order, at: Math.round(this.serverNow()) };
+    }
+    if (!next) return;
+    const elapsed = (this.serverNow() - next.at) / 1000;
+    const sameGrid = !sim.gridOrder || sim.gridOrder.every((id, i) => id === next.order[i]);
+    if (sim.racePhase === 'countdown' && sameGrid) sim.alignCountdown(elapsed);
+    else if (!sim.applyGrid(next.order, elapsed)) return;
+    this.grid = next;
   }
 
   public stopHttpRaceSync(sim?: RaceSimulation): void {
@@ -564,6 +610,7 @@ export class MultiplayerService {
       sim.leaveOnlineRace();
     }
     this.httpPeerSlots.clear();
+    this.grid = null;
   }
 
   public async connect(

@@ -19,6 +19,7 @@
       <span class="race-circuit" id="raceCircuit"></span>
       <span class="lap-pill" id="lapBadge">LAP 1 / 5</span>
       <div class="bar-actions" role="group" aria-label="Kendali balapan">
+        <div id="raceChip" class="race-chip hidden" role="status"></div>
         <button class="bar-btn" id="touchDriverBtn" aria-label="Ganti Pembalap">DRV <small id="touchDriverCode">#10</small></button>
         <button class="bar-btn" id="touchCamBtn" aria-label="Ganti Kamera">CAM</button>
         <button class="bar-btn" id="touchPaceBtn" aria-label="Ganti Pace">PACE <small id="touchPaceVal">balanced</small></button>
@@ -173,12 +174,6 @@
       </div>
     </div>
 
-    <div id="pitAlertBanner" class="pit-alert-banner hidden">
-      <span id="pitAlertText">KERUSAKAN BERAT! Masuk pit sekarang.</span>
-    </div>
-
-    <div id="finishWaitBanner" class="pit-alert-banner finish-wait-banner hidden" role="status"></div>
-
     <div id="turnHint" class="turn-hint hidden">
       <svg id="turnHintArrow" class="turn-hint-arrow" viewBox="0 0 48 48" aria-hidden="true"><path id="turnHintPath" d="" /></svg>
       <div class="turn-hint-text">
@@ -207,54 +202,54 @@
     <div id="startMenuOverlay" class="start-menu-overlay">
       <div class="start-menu-card">
         <div class="start-menu-head">
+          <button id="menuBackBtn" class="menu-step-btn hidden">Kembali</button>
           <h1 class="start-menu-title">PitRace</h1>
           <div class="lang-switch" role="group" aria-label="Ganti bahasa">
             <button class="lang-opt" data-lang="id" lang="id">ID</button>
             <button class="lang-opt" data-lang="en" lang="en">EN</button>
           </div>
+          <button id="menuStartBtn" class="menu-step-btn primary hidden">Mulai balapan</button>
         </div>
-        <div class="start-menu-cols">
-          <div class="start-menu-race">
-            <div class="start-menu-circuit">
-              <label class="menu-field menu-field-wide">
-                <span>Sirkuit</span>
-                <span class="menu-circuit-row"><span id="menuFlag"></span><select id="menuCircuitSelect"></select></span>
-              </label>
-              <label class="menu-field">
-                <span>Jumlah Lap</span>
-                <select id="menuLapSelect"></select>
-              </label>
-              <label class="menu-field">
-                <span>Cuaca</span>
-                <select id="menuWeatherSelect">
-                  <option value="dry">Kering</option>
-                  <option value="light">Hujan ringan</option>
-                  <option value="heavy">Hujan deras</option>
-                </select>
-              </label>
-              <label class="menu-field">
-                <span>Waktu balapan</span>
-                <select id="menuTimeSelect">
-                  <option value="day">Siang</option>
-                  <option value="afternoon">Sore</option>
-                  <option value="night">Malam</option>
-                </select>
-              </label>
-            </div>
-            <div class="mode-grid">
-              <button id="singlePlayerBtn" class="mode-btn">
-                <strong>Single Player</strong>
-                <span>Lawan 19 pembalap AI, tanpa internet</span>
-              </button>
-              <button id="multiplayerBtn" class="mode-btn primary">
-                <strong>Multiplayer</strong>
-                <span>Buat room dan undang teman</span>
-                <span id="multiplayerLiveStats" class="mode-badge">Memuat room aktif...</span>
-              </button>
-            </div>
+        <div class="start-menu-race" id="menuRace">
+          <div class="start-menu-circuit">
+            <label class="menu-field menu-field-wide">
+              <span>Sirkuit</span>
+              <span class="menu-circuit-row"><span id="menuFlag"></span><select id="menuCircuitSelect"></select></span>
+            </label>
+            <label class="menu-field">
+              <span>Jumlah Lap</span>
+              <select id="menuLapSelect"></select>
+            </label>
+            <label class="menu-field">
+              <span>Cuaca</span>
+              <select id="menuWeatherSelect">
+                <option value="dry">Kering</option>
+                <option value="light">Hujan ringan</option>
+                <option value="heavy">Hujan deras</option>
+              </select>
+            </label>
+            <label class="menu-field">
+              <span>Waktu balapan</span>
+              <select id="menuTimeSelect">
+                <option value="day">Siang</option>
+                <option value="afternoon">Sore</option>
+                <option value="night">Malam</option>
+              </select>
+            </label>
           </div>
-          <div id="menuGarageSlot"></div>
+          <div class="mode-grid">
+            <button id="singlePlayerBtn" class="mode-btn">
+              <strong>Single Player</strong>
+              <span>Lawan 19 pembalap AI, tanpa internet</span>
+            </button>
+            <button id="multiplayerBtn" class="mode-btn primary">
+              <strong>Multiplayer</strong>
+              <span>Buat room dan undang teman</span>
+              <span id="multiplayerLiveStats" class="mode-badge">Memuat room aktif...</span>
+            </button>
+          </div>
         </div>
+        <div id="menuGarageSlot" class="hidden"></div>
       </div>
     </div>
 

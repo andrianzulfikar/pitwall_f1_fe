@@ -283,36 +283,18 @@ test('Nama tim & pembalap: acak, sama untuk seed yang sama, kode 3 huruf unik', 
   }
 });
 
-test('Lap formasi: satu lap tidak dihitung, lalu semua kembali ke grid dengan ban utuh dan lampu start', () => {
-  const sim = new RaceSimulation();
-  sim.worldTrackLengthMeters = 3000;
-  sim.manualDriveEnabled = false;
-  sim.startIntroCountdown(10, true);
-  assert.equal(sim.racePhase, 'formation');
-  const startT = sim.drivers.map((d) => d.trackT);
-  let moved = false;
-  for (let i = 0; i < 4000 && sim.racePhase === 'formation'; i++) {
-    sim.step(0.05);
-    moved ||= sim.drivers[0].speedKmh > 100;
-  }
-  assert.ok(moved);
-  assert.equal(sim.racePhase, 'countdown');
-  sim.drivers.forEach((d, i) => {
-    assert.ok(Math.abs(d.trackT - startT[i]) < 1e-9 && d.speedKmh === 0 && d.lap === 1 && d.tyreLife === 100, `${d.code}`);
-  });
-  for (let i = 0; i < 220; i++) sim.step(0.05);
-  assert.equal(sim.racePhase, 'racing');
-});
-
-test('Lap formasi online: pemain yang telat masuk langsung disamakan ke hitung mundur atau balapan', () => {
-  for (const [elapsed, phase] of [[5, 'formation'], [80, 'countdown'], [200, 'racing']] as const) {
+test('Lap formasi online: hitung mundur hanya dimulai dari grid, dan diselaraskan ke waktu grid ditetapkan', () => {
+  for (const [elapsed, phase] of [[5, 'countdown'], [200, 'racing']] as const) {
     const sim = new RaceSimulation();
     sim.worldTrackLengthMeters = 3000;
     sim.startIntroCountdown(10, true);
     sim.alignCountdown(elapsed);
+    assert.equal(sim.racePhase, 'formation');
+    assert.ok(sim.applyGrid(sim.drivers.map((d) => d.id), elapsed));
     sim.step(0.05);
     sim.step(0.05);
     assert.equal(sim.racePhase, phase, `${elapsed} dtk`);
+    assert.equal(sim.drivers[0].lap, 1);
   }
 });
 

@@ -62,6 +62,8 @@ export interface DriverState {
   pitShownKmh?: number;
   /** Waktu lokal (ms) saat finis; kosong = belum finis. Menentukan urutan finis. */
   finishedAt?: number;
+  /** Waktu lokal (ms) mobil ini menyelesaikan lap formasi; menentukan urutan grid. */
+  formationAt?: number;
   targetLaneOffset?: number;
   /** Jumlah pit stop yang sudah selesai. */
   pitStops?: number;
@@ -172,6 +174,10 @@ const GRID_SPACING_M = 16;
 const FORMATION_MS = 40;
 const FORMATION_AI_PACE = 0.8;
 const FORMATION_TYRE_C = 92;
+/** Lewat waktu lap formasi ditambah sekian dtk, grid ditutup supaya pemain diam tidak menahan yang lain. */
+const FORMATION_GRACE_SEC = 60;
+/** Online: grid dari pemimpin room tak kunjung datang sekian dtk setelah batas itu, layar ini memakai urutannya sendiri. */
+const FORMATION_ONLINE_FALLBACK_SEC = 5;
 
 const PACE_FACTOR: Record<PaceMode, { speed: number; wear: number; fuel: number; temp: number }> = {
   save: { speed: 0.96, wear: 0.72, fuel: 0.78, temp: -2.0 },
@@ -327,12 +333,14 @@ export class RaceSimulation {
   private countdownTimer = 0;
   private countdownDurationSec = 3.1;
 
-  /** Detik lap formasi sebelum hitung mundur; 0 = tanpa. Tetap, supaya semua layar online start bersamaan. */
-  private formationSec = 0;
+  /** Batas (dtk) lap formasi; selama formasi `countdownTimer` mengukur waktunya. */
+  private formationCapSec = 0;
+  /** Urutan grid (id pembalap, pole dulu) yang dipakai balapan ini; null sebelum lap formasi selesai. */
+  public gridOrder: number[] | null = null;
 
   public startIntroCountdown(durationSec = 10, formationLap = false): void {
     this.reset();
-    this.formationSec = formationLap ? Math.ceil(this.effectiveTrackLength() / FORMATION_MS) : 0;
+    this.formationCapSec = formationLap ? Math.ceil(this.effectiveTrackLength() / FORMATION_MS) + FORMATION_GRACE_SEC : 0;
     this.countdownDurationSec = Math.max(3.1, durationSec);
     this.countdownTimer = 0;
     this.startLights = 0;
@@ -392,6 +400,15 @@ export class RaceSimulation {
   private runoffAt(t: number): number {
     const n = this.runoff.length;
     return n === 0 ? 0 : this.runoff[Math.floor((((t % 1) + 1) % 1) * n) % n];
+  }
+
+  /** Air puncak hujan yang sedang turun; 0 = tidak hujan. */
+  public get rainPct(): number {
+    return this.rainActive ? this.rainPeakPct : 0;
+  }
+
+  public isInTunnel(t: number): boolean {
+    return (this.runoffAt(t) & RUNOFF_TUNNEL) !== 0;
   }
 
   /** Grip kompon di jalan dengan genangan `waterPct`, sebelum suhu & keausan. */
@@ -486,9 +503,8 @@ export class RaceSimulation {
     return surface === 'grass' ? GRASS_GRIP_RATIO : surface === 'kerb' ? KERB_GRIP : 1;
   }
 
-  /** Taruh mobil diam di kotak grid tim & pembalapnya, dengan bodi mulus. */
-  private placeOnGrid(d: DriverState): void {
-    const index = gridIndexOf(d.id);
+  /** Taruh mobil diam di kotak grid `index`, dengan bodi mulus. */
+  private placeOnGrid(d: DriverState, index: number): void {
     d.trackT = d.targetTrackT = this.gridT(index);
     Object.assign(d, {
       totalProgress: d.trackT - 1,
@@ -502,32 +518,57 @@ export class RaceSimulation {
     this.crashCooldown.delete(d.id);
   }
 
-  /** Lap formasi selesai: semua kembali ke grid dengan ban hangat, lalu lampu start. */
-  private endFormation(): void {
-    for (const d of this.drivers) {
-      if (d.isRemotePeer) continue;
-      this.placeOnGrid(d);
-      Object.assign(d, { tyreLife: 100, tyreTemp: FORMATION_TYRE_C, fuelKg: 50, ersBattery: 82 });
-    }
+  /** Urutan tiba lap formasi (id); yang belum selesai di belakang menurut jarak tempuh. Waktu sama = kotak lebih depan dulu. */
+  public formationOrder(): number[] {
+    return [...this.drivers]
+      .sort((a, b) => {
+        const fa = a.formationAt ?? Infinity;
+        const fb = b.formationAt ?? Infinity;
+        return fa === fb ? b.totalProgress - a.totalProgress : fa - fb;
+      })
+      .map((d) => d.id);
+  }
+
+  /** Grid hasil lap formasi; null selama masih ada yang ditunggu dan batas waktu belum habis. */
+  public formationResult(): number[] | null {
+    if (this.racePhase !== 'formation') return null;
+    const ready = this.countdownTimer >= this.formationCapSec || this.drivers.every((d) => d.formationAt !== undefined);
+    return ready ? this.formationOrder() : null;
+  }
+
+  /**
+   * Lap formasi selesai: semua ke kotak menurut `order` dengan ban hangat, lalu lampu start.
+   * Selama hitung mundur masih boleh diganti: grid room bisa datang setelah layar ini memakai urutannya sendiri.
+   */
+  public applyGrid(order: number[], elapsedSec = 0): boolean {
+    const replacing = this.racePhase === 'countdown' && this.gridOrder !== null;
+    if ((this.racePhase !== 'formation' && !replacing) || order.length !== this.drivers.length || new Set(order).size !== order.length) return false;
+    const cars = order.map((id) => this.drivers.find((d) => d.id === id));
+    if (!cars.every((d) => d !== undefined)) return false;
+    cars.forEach((d, slot) => {
+      // Mobil pemain lain ikut ditaruh: selama hitung mundur posisinya tidak diinterpolasi
+      this.placeOnGrid(d, slot);
+      if (!d.isRemotePeer) Object.assign(d, { tyreLife: 100, tyreTemp: FORMATION_TYRE_C, fuelKg: 50, ersBattery: 82 });
+    });
+    this.gridOrder = [...order];
     this.racePhase = 'countdown';
+    this.countdownTimer = 0;
+    this.alignCountdown(elapsedSec);
     this.emitRadio(1, 'Formation lap done. Back on the grid, watch the lights.');
+    return true;
   }
 
-  /** Sisa detik lap formasi. */
-  public formationSecondsLeft(): number {
-    return Math.max(0, Math.ceil(this.formationSec - this.countdownTimer));
-  }
-
-  /** Lap formasi mobil ini sudah selesai; ia menunggu di kotak grid. */
-  private formationDone(d: DriverState): boolean {
-    return d.totalProgress >= this.gridT(gridIndexOf(d.id)) - 1e-6;
-  }
-
-  /** Samakan hitung mundur ke waktu yang sudah berlalu sejak host memulai (detik), untuk start serentak online. */
-  public alignCountdown(elapsedSec: number): void {
-    if ((this.racePhase !== 'countdown' && this.racePhase !== 'formation') || !Number.isFinite(elapsedSec)) return;
+  /** Online: waktu sejak host memulai (detik) untuk batas lap formasi dan awal balapan ini. */
+  public alignFormation(elapsedSec: number): void {
+    if (this.racePhase !== 'formation' || !Number.isFinite(elapsedSec)) return;
     this.raceStartedAt = Date.now() - elapsedSec * 1000;
-    const target = Math.max(0, Math.min(this.formationSec + this.countdownDurationSec, elapsedSec));
+    if (Math.abs(elapsedSec - this.countdownTimer) > 0.08) this.countdownTimer = Math.max(0, elapsedSec);
+  }
+
+  /** Samakan hitung mundur ke waktu sejak grid ditetapkan (detik), untuk start serentak online. */
+  public alignCountdown(elapsedSec: number): void {
+    if (this.racePhase !== 'countdown' || !Number.isFinite(elapsedSec)) return;
+    const target = Math.max(0, Math.min(this.countdownDurationSec, elapsedSec));
     if (Math.abs(target - this.countdownTimer) > 0.08) this.countdownTimer = target;
   }
 
@@ -582,7 +623,8 @@ export class RaceSimulation {
     this.racePhase = 'countdown';
     this.startLights = 0;
     this.countdownTimer = 0;
-    this.formationSec = 0;
+    this.formationCapSec = 0;
+    this.gridOrder = null;
     this.lightsOutTimer = 0;
     this.firstOnlineFinishAt = null;
     this.raceStartedAt = Date.now();
@@ -757,18 +799,15 @@ export class RaceSimulation {
     const speedMult = online ? 1 : this.speedMultiplier;
     if (speedMult <= 0) return;
 
-    if (this.racePhase === 'formation') {
-      this.countdownTimer += Math.min(rawDt, 0.25) * speedMult;
-      if (this.countdownTimer >= this.formationSec) this.endFormation();
-    }
+    if (this.racePhase === 'formation') this.countdownTimer += Math.min(rawDt, 0.25) * speedMult;
     if (this.racePhase === 'countdown') {
       this.countdownTimer += Math.min(rawDt, 0.05);
-      const remaining = this.formationSec + this.countdownDurationSec - this.countdownTimer;
+      const remaining = this.countdownDurationSec - this.countdownTimer;
       if (remaining > 0) {
         if (this.countdownDurationSec > 5.5) {
           this.startLights = remaining <= 5 ? Math.min(5, Math.floor(5 - remaining) + 1) : 0;
         } else {
-          this.startLights = Math.min(5, Math.floor((this.countdownTimer - this.formationSec) / 0.55) + 1);
+          this.startLights = Math.min(5, Math.floor(this.countdownTimer / 0.55) + 1);
         }
       } else {
         this.startLights = 0;
@@ -810,9 +849,16 @@ export class RaceSimulation {
       if (this.racePhase !== 'formation') this.checkCollisions(dt);
     }
     this.checkOnlineFinish();
+    this.checkFormationEnd();
   }
 
-  private isOnlineRace(): boolean {
+  /** Balapan lokal memakai grid hasilnya sendiri; online menunggu grid room (MultiplayerService) kecuali tak kunjung datang. */
+  private checkFormationEnd(): void {
+    const result = this.formationResult();
+    if (result && (!this.isOnlineRace() || this.countdownTimer >= this.formationCapSec + FORMATION_ONLINE_FALLBACK_SEC)) this.applyGrid(result);
+  }
+
+  public isOnlineRace(): boolean {
     return this.onlineDriverId !== null || this.onlineSpectating;
   }
 
@@ -991,10 +1037,16 @@ export class RaceSimulation {
       return;
     }
 
-    if (this.racePhase === 'formation' && this.formationDone(d)) {
-      if (d.speedKmh > 0) this.placeOnGrid(d);
-      d.totalProgress = this.gridT(gridIndexOf(d.id));
-      return;
+    if (this.racePhase === 'formation') {
+      if (d.formationAt !== undefined) return;
+      // Kotak berikutnya yang kosong, menurut urutan tiba
+      const slot = this.drivers.filter((o) => o.formationAt !== undefined).length;
+      if (d.totalProgress >= this.gridT(slot) - 1e-6) {
+        this.placeOnGrid(d, slot);
+        d.totalProgress = this.gridT(slot);
+        d.formationAt = Date.now();
+        return;
+      }
     }
     this.planPitStop(d);
 
@@ -1347,7 +1399,7 @@ export class RaceSimulation {
     const elevation = this.elevationAt(d.trackT);
     const fenced = elevation >= FENCE_MIN_ELEVATION_M && d.fallDrop === 0;
     const manual = this.manualDriveEnabled && this.manualDriverId === d.id;
-    const inTunnel = (this.runoffAt(d.trackT) & RUNOFF_TUNNEL) !== 0;
+    const inTunnel = this.isInTunnel(d.trackT);
     const wall = fenced ? BRIDGE_FENCE : inTunnel ? TUNNEL_WALL : !manual || d.fallDrop > 0 ? null : this.tyreWallAt(d) ? TYRE_WALL : BARRIER;
     const sign = Math.sign(d.laneOffset) || 1;
     const onPhysics = manual && this.car.id === d.id;
@@ -1730,7 +1782,11 @@ export class RaceSimulation {
         fallDrop: 0,
         fallVelocity: 0,
         fallTimer: 0,
+        formationAt: undefined,
       }));
+      // Dimuat saat lap formasi: posisi simpanan bukan lap formasi, jadi langsung balapan
+      if (this.racePhase === 'formation') this.racePhase = 'racing';
+      this.formationCapSec = 0;
       this.playerTeamIndex = this.drivers.find((d) => d.isPlayer)?.teamIndex ?? this.playerTeamIndex;
       this.trackTempC = clamp(snap.trackTempC, 10, 60, 32);
       this.waterPct = clamp(snap.waterPct, 0, 100, 0);

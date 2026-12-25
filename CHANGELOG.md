@@ -5,6 +5,10 @@ crashes, wrong values/config, race conditions, silent failures. Feature work,
 refactors, and performance-only changes are not listed here.
 Reverse-chronological, headings `## FE X.Y.Z (YYYY-MM-DD)`.
 
+## FE 0.0.15 (2026-12-25)
+- **Host yang memuat ulang halaman setelah membuat room keluar dari room.** Akar masalah: kode room tidak ada di alamat halaman. Perbaikan: kode room dicatat di alamat saat masuk room. Tes regresi: `test/onlineSync.test.ts`.
+- **Setelah membuka link room yang sudah bubar, muat ulang tidak kembali ke menu awal.** Tes regresi: `test/onlineSync.test.ts`.
+
 ## FE 0.0.14 (2026-12-25)
 - **Dua pemain keluar pit bersamaan saling menunggu lebih dari 5 detik.** Akar masalah: tiap layar menaruh lawan di teluk pit yang lebih depan, jadi keduanya melihat mobil di depannya. Perbaikan: pembalap pilihan dikirim ke semua layar, mobil keluar pit sendiri, dan tunggu dibatasi. Tes regresi: `test/pitLane.test.ts`, `test/onlineSync.test.ts`.
 - **Layar putih saat balapan.** Dugaan akar masalah: HP mencabut konteks WebGL karena memori grafis habis. Perbaikan: konteks dipulihkan, kualitas diturunkan, dan pemain mendapat pesan.

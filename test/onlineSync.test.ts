@@ -14,10 +14,12 @@ function fakeBrowser(t: TestContext) {
   const store = new Map<string, string>();
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
   const server = { peers: [] as Json[], rooms: [] as Json[], users: [] as Json[], offline: false, sent: [] as Json[], beats: [] as Json[], roomWrites: [] as Json[] };
+  const location = { protocol: 'https:', href: `https://pitrace.test/?room=${ROOM}&circuit=spa`, search: `?room=${ROOM}&circuit=spa` };
+  const history = { replaceState: (_s: unknown, _t: string, url: URL) => void Object.assign(location, { href: url.href, search: url.search }) };
   Object.assign(globalThis, {
     sessionStorage: storage,
     localStorage: storage,
-    window: { setInterval, clearInterval, location: { protocol: 'https:', search: `?room=${ROOM}&circuit=spa` } },
+    window: { setInterval, clearInterval, location, history },
     fetch: async (url: string, init?: { body?: string }) => {
       if (server.offline) throw new Error('offline');
       const body = init?.body ? (JSON.parse(init.body) as Json) : {};
@@ -37,7 +39,7 @@ function fakeBrowser(t: TestContext) {
       await flush();
     }
   };
-  return { server, wait, flush };
+  return { server, wait, flush, location };
 }
 
 const newSim = () => new RaceSimulation(() => undefined, () => undefined);
@@ -79,7 +81,7 @@ test('Online rematch: hitung mundur host tidak disamakan ke start balapan lama',
   server.rooms = [room(Date.now() - 300_000)];
   const mp = await lobby();
   const sim = newSim();
-  sim.startIntroCountdown(10);
+  sim.startIntroCountdown(10, true);
   mp.registerHostedRoom(ROOM, ROOM, 'spa', 2, true, 5);
   mp.startHttpRaceSync(ROOM, sim, () => 1);
   await flush();
@@ -92,7 +94,7 @@ test('Online rematch: hitung mundur host tidak disamakan ke start balapan lama',
   // Race Again: start yang sama sudah terpakai
   await wait(60_000);
   mp.forgetRaceStart();
-  sim.reset();
+  sim.startIntroCountdown(10, true);
   await wait(500);
   assert.ok(countdown(sim) < 1, `Race Again melewati lampu start (${countdown(sim)} dtk)`);
 });
@@ -258,6 +260,35 @@ test('Room: host yang memuat ulang halaman tetap host, dengan pengaturan room-ny
   await flush();
   const { totalLaps, weather, started } = server.roomWrites.at(-1)!;
   assert.deepEqual([totalLaps, weather, started], [12, 'heavy', false]);
+});
+
+test('Room: membuat room mencatatnya di alamat halaman, jadi muat ulang mengembalikan host', async (t) => {
+  const { server, flush, location } = fakeBrowser(t);
+  Object.assign(location, { href: 'https://pitrace.test/', search: '' });
+  const { ui, inner } = lobbyUi();
+  await ui.open();
+  await (inner as unknown as { ensureHostedRoom(): Promise<boolean> }).ensureHostedRoom();
+  await flush();
+  const { roomCode, sessionId } = server.roomWrites.at(-1)!;
+  assert.equal(new URLSearchParams(location.search).get('room'), roomCode);
+
+  // Halaman dimuat ulang: objek baru, alamat & sessionStorage sama
+  server.rooms = [{ ...room(0), roomCode, roomId: roomCode, hostSessionId: sessionId }];
+  const again = lobbyUi();
+  again.ui.handleIncomingUrlInvite();
+  await flush();
+  assert.equal(again.inner.isRoomHost, true);
+});
+
+test('Link undangan: room sudah bubar, alamat dibersihkan supaya muat ulang kembali ke menu awal', async (t) => {
+  const { server, flush, location } = fakeBrowser(t);
+  Object.assign(location, { href: 'https://pitrace.test/?room=HILANG&circuit=monza', search: '?room=HILANG&circuit=monza' });
+  server.rooms = [];
+  const { ui, inner } = lobbyUi();
+  ui.handleIncomingUrlInvite();
+  await flush();
+  assert.match(inner.feedbackMsg, /HILANG/);
+  assert.equal(location.search, '');
 });
 
 test('Room: penonton kembali sebagai pemain di kursi kosong setelah balapan', async (t) => {

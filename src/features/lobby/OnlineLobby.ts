@@ -210,6 +210,8 @@ export class OnlineLobby {
     this.linkRoomId = '';
     const room = this.rooms.find((r) => r.roomId === roomId);
     if (!room) {
+      // Room sudah bubar: muat ulang berikutnya kembali ke menu awal
+      this.rememberRoom('');
       this.feedbackMsg = t('Kode room "{code}" tidak ditemukan.', { code: roomId });
       this.patchDynamicSections();
       return;
@@ -283,9 +285,20 @@ export class OnlineLobby {
     this.justJoined = false;
   }
 
+  /** Room aktif dicatat di alamat halaman, supaya muat ulang masuk lagi ke room yang sama. Kosong = hapus. */
+  private rememberRoom(roomId: string, circuitId = ''): void {
+    const url = new URL(window.location.href);
+    for (const [key, value] of [['room', roomId], ['circuit', circuitId]]) {
+      if (value) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
+    window.history.replaceState(null, '', url);
+  }
+
   private waitInHttpRoom(roomCode: string, roomId: string, circuitId: CircuitId, players: number, asHost: boolean): void {
     this.activeRoomCode = roomCode;
     this.activeRoomId = roomId;
+    this.rememberRoom(roomId, circuitId);
     this.activeCircuit = circuitId;
     this.isRoomHost = asHost;
     this.raceLaunched = false;
@@ -473,6 +486,7 @@ export class OnlineLobby {
       this.cb.onLeaveRace();
       this.activeRoomCode = '';
       this.activeRoomId = '';
+      this.rememberRoom('');
       this.isRoomHost = false;
       this.raceLaunched = false;
       this.mp.ready = false;

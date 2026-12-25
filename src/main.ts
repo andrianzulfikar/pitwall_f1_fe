@@ -8,6 +8,7 @@ import { CircuitId } from './engine/circuits';
 import { DriverState, ErsMode, PaceMode, RaceSimulation, TyreCompound, Weather } from './engine/RaceSimulation';
 import { autoGearFor, buttonBrake } from './engine/CarPhysics';
 import { SceneManager } from './engine/SceneManager';
+import { chipContent, createRaceChip } from './features/hud/RaceChip';
 import { RaceHud } from './features/hud/RaceHud';
 import { TrackMinimap } from './features/hud/TrackMinimap';
 import { TurnHint } from './features/hud/TurnHint';
@@ -241,9 +242,7 @@ const speedCircleVal = document.getElementById('speedCircleVal');
 const gearCircleVal = document.getElementById('gearCircleVal');
 const integrityCircle = document.getElementById('integrityCircle');
 const integrityCircleVal = document.getElementById('integrityCircleVal');
-const pitAlertBanner = document.getElementById('pitAlertBanner');
-const pitAlertText = document.getElementById('pitAlertText');
-const PIT_GUIDE_M = 1000;
+const updateRaceChip = createRaceChip(document.getElementById('raceChip')!);
 const touchBoxBtn = document.getElementById('touchBoxBtn')!;
 const touchPaceVal = document.getElementById('touchPaceVal')!;
 const touchErsVal = document.getElementById('touchErsVal')!;
@@ -271,42 +270,7 @@ function updateDamageHud(): void {
     integrityCircle.style.setProperty('--pct', String(healthPct));
     integrityCircle.style.setProperty('--ring', ringColor);
   }
-  // Pit biasa: pemain menyetir sendiri, jadi tampilkan jarak & sisi pintu pit saat sudah dekat
-  const mustPit = RaceSimulation.mustPit(d);
-  const meters = Math.round(sim.metersToPitEntry(d) / 50) * 50;
-  const showPit = d.pitState === 'track' && d.boxRequested && (mustPit || (sim.manualDriveEnabled && meters <= PIT_GUIDE_M));
-  pitAlertBanner?.classList.toggle('hidden', !showPit);
-  if (pitAlertText && showPit) {
-    const text = !mustPit
-      ? t('Pintu pit {m} m lagi, ambil sisi kanan.', { m: meters })
-      : d.detachedWheel !== 'none'
-        ? t('Ban lepas! Mobil dibawa ke pit otomatis.')
-        : d.tyresGone
-          ? t('Ban habis! Mobil dibawa ke pit otomatis.')
-        : t('Integritas {pct}%! Mobil dibawa ke pit otomatis.', { pct: healthPct });
-    if (pitAlertText.textContent !== text) pitAlertText.textContent = text;
-  }
-}
-
-const finishWaitBanner = document.getElementById('finishWaitBanner')!;
-
-/** Room online: sudah ada yang finis, sebagian pemain masih balapan sampai batas tunggu habis. */
-function updateFinishWait(): void {
-  const me = sim.drivers.find((d) => d.id === sim.onlineDriverId);
-  const waiting = sim.racePhase === 'racing' && !!me && me.lap > sim.totalLaps;
-  const secondsLeft = sim.racePhase === 'racing' ? sim.onlineSecondsLeft() : null;
-  finishWaitBanner.classList.toggle('hidden', !waiting && secondsLeft === null);
-  if (!waiting && secondsLeft === null) return;
-  const s = secondsLeft ?? 0;
-  const text = waiting
-    ? t('Kamu finis P{pos}. Menunggu {n} pemain lain, paling lama {s} detik.', {
-        pos: sim.getStandings().findIndex((d) => d.id === me.id) + 1,
-        n: sim.onlinePlayersStillRacing(),
-        s,
-      })
-    : t('Balapan ditutup dalam {s} detik.', { s });
-  // Hanya ditulis saat berubah, supaya pembaca layar tidak mengulang terus
-  if (finishWaitBanner.textContent !== text) finishWaitBanner.textContent = text;
+  updateRaceChip(chipContent(sim, d, sim.manualDriveEnabled));
 }
 
 sceneManager = new SceneManager(
@@ -318,7 +282,6 @@ sceneManager = new SceneManager(
     drawCallBadge.textContent = `${drawCalls} DC`;
     hud.render();
     updateDamageHud();
-    updateFinishWait();
     trackMinimap.render(sim.drivers, hud.selectedDriverId);
   },
   (dt) => {
@@ -544,7 +507,6 @@ garage.onChange = () => {
   onlineLobby.onGarageChange();
   if (sim.gearboxMode !== garage.gearbox) applyGearbox();
 };
-garage.moveTo(document.getElementById('menuGarageSlot')!);
 
 const settingsDrawer = document.getElementById('settingsDrawer')!;
 onlineBtn.addEventListener('click', () => {
@@ -629,22 +591,53 @@ document.getElementById('homeBtn')!.addEventListener('click', () => {
     menuCircuitSelect.value = circuitSelect.value;
     menuCircuitSelect.dispatchEvent(new Event('change'));
   }
-  garage.setWeather(menuWeatherSelect.value as Weather);
-  garage.moveTo(document.getElementById('menuGarageSlot')!);
+  showMenuGarage(false);
   sim.speedMultiplier = 0;
   startMenuOverlay?.classList.remove('hidden');
 });
 
+/** Single player selalu diawali lap formasi, dengan kamera kejar seperti balapan online. */
+function startSingleRace(): void {
+  sim.startIntroCountdown(10, true);
+  prepareCar();
+  setCameraByPreset('chase');
+}
+
+/** Menu awal dua langkah: pengaturan balapan, lalu garasi untuk single player. */
+const menuBackBtn = document.getElementById('menuBackBtn')!;
+const menuStartBtn = document.getElementById('menuStartBtn')!;
+const menuRace = document.getElementById('menuRace')!;
+const menuGarageSlot = document.getElementById('menuGarageSlot')!;
+function showMenuGarage(on: boolean): void {
+  menuRace.classList.toggle('hidden', on);
+  for (const el of [menuGarageSlot, menuBackBtn, menuStartBtn]) el.classList.toggle('hidden', !on);
+  const card = document.querySelector('.start-menu-card')!;
+  card.classList.toggle('garage-step', on);
+  if (on) {
+    garage.setWeather(menuWeatherSelect.value as Weather);
+    // Lobi bisa sudah membawa elemen garasi pergi, jadi dipasang lagi tiap kali
+    garage.moveTo(menuGarageSlot);
+  }
+  card.scrollTop = 0;
+}
+
 singlePlayerBtn?.addEventListener('click', () => {
   audio.unlock();
+  showMenuGarage(true);
+  menuStartBtn.focus();
+});
+menuBackBtn.addEventListener('click', () => {
+  showMenuGarage(false);
+  singlePlayerBtn?.focus();
+});
+menuStartBtn.addEventListener('click', () => {
   applyMenuCircuit();
   garage.setWeather(menuWeatherSelect.value as Weather);
   sim.setWeather(menuWeatherSelect.value as Weather);
   rainBtn.classList.toggle('rain-on', sim.rainActive);
-  sim.startIntroCountdown(10);
-  prepareCar();
-  sceneManager.startCinematicIntro(10, () => setCameraByPreset('chase'));
   startMenuOverlay?.classList.add('hidden');
+  menuStartBtn.blur();
+  startSingleRace();
   sim.speedMultiplier = 1;
   hud.syncSpeedButtons();
   hud.render();
@@ -802,7 +795,7 @@ const restartRace = () => {
 };
 restartBtn.addEventListener('click', restartRace);
 // Online: balapan berikutnya dimulai dari room, setelah semua siap lagi
-document.getElementById('raceAgainBtn')!.addEventListener('click', () => (mp.isInRace() ? void onlineLobby.open() : restartRace()));
+document.getElementById('raceAgainBtn')!.addEventListener('click', () => (mp.isInRace() ? void onlineLobby.open() : startSingleRace()));
 
 // Mobile Touch Controls & Drawers
 document.getElementById('toggleTimingBtn')!.addEventListener('click', () => {
