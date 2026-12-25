@@ -1,4 +1,4 @@
-export const kAppVersionLabel = 'v0.0.14';
+export const kAppVersionLabel = 'v0.0.15';
 export const kAppEnv = import.meta.env?.MODE === 'production' ? 'prod' : 'local';
 
 /** Jumlah lap balapan: default 5, pilihan sama di menu Single Player & lobi host, dibatasi juga di LobbyFn BE. */
