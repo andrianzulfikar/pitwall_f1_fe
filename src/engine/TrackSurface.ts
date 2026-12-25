@@ -315,6 +315,7 @@ export function buildGravel(group: THREE.Group, site: Site, runoff: Runoff, disp
 
 /** Warna rumput circuit dibuat lebih cerah tanpa kehilangan rona khasnya. */
 function grassColor(data: CircuitConfig): number {
+  if (data.desert) return data.groundColor ?? DEFAULT_GRASS;
   const hsl = { h: 0, s: 0, l: 0 };
   const c = new THREE.Color(data.groundColor ?? DEFAULT_GRASS);
   c.getHSL(hsl, THREE.SRGBColorSpace);

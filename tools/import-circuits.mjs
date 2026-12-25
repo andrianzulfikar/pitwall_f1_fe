@@ -3,7 +3,8 @@
  *
  *   node tools/import-circuits.mjs <folder berisi it-1922.json, mc-1929.json, ...> [id sirkuit]
  *
- * Deterministik. Hasil dalam meter: lintasan start searah +x di z = 20, kanan arah laju (+z) = infield & pit.
+ * Deterministik. Hasil dalam meter: lintasan start searah +x di z = 20, kanan arah laju (+z) = pit (= infield, kecuali Interlagos & Marina Bay
+ * yang berlawanan jarum jam: pit di sisi luar).
  * Deformasi dari aslinya, berurutan (semuanya kecuali relaksasi adalah warp bidang monoton, jadi tidak bisa membuat
  * lintasan saling memotong):
  *  1. putar (tanpa cermin) + skala seragam sehingga panjang akhir = lengthMeters;
@@ -71,6 +72,31 @@ const CIRCUITS = {
     // Tanjakan T1 -> Remus (T3), lalu turun
     elevation: [[4, 0.2], [18, 8], [30, 6], [52, 2.5], [68, 0.2]],
   },
+  interlagos: {
+    file: 'br-1940', trackWidth: 18, y: 0, straight: [165, 1], pitAt: 250,
+    // Senna S turun ke Curva do Sol, lapangan dalam naik turun, tanjakan Junção ke garis start
+    elevation: [[14, 0.2], [44, 2], [72, 6], [104, 6], [140, 0.2]],
+  },
+  hungaroring: {
+    file: 'hu-1986', trackWidth: 18, y: 0, straight: [139, 2], pitAt: 260,
+    // Lembah di T3, naik ke T4 dan bagian belakang di punggung bukit
+    elevation: [[20, 0.2], [42, 6], [80, 6], [114, 0.2]],
+  },
+  barcelona: {
+    // Tata letak 2023+: dua tikungan terakhir tanpa chicane
+    file: 'es-1991', trackWidth: 18, y: 0, straight: [147, 5], pitAt: 240,
+    // Naik di T3, turun ke T5, naik lagi ke Campsa (T9)
+    elevation: [[14, 0.2], [40, 5], [60, 2.5], [86, 8], [116, 0.2]],
+  },
+  shanghai: { file: 'cn-2004', trackWidth: 18, y: 0, straight: [138, 1], pitAt: 450 },
+  singapore: {
+    // Tata letak 2023+ (tanpa tribun terapung)
+    // Data aslinya searah jarum jam; balapannya berlawanan, jadi indeks di sini = 114 - indeks data
+    file: 'sg-2008', reverse: true, trackWidth: 17, y: 0.75, straight: [112, 1], pitAt: 240,
+    // Teluk Marina di kanan Raffles Avenue
+    sea: [89, 103], seaSide: 1,
+  },
+  bahrain: { file: 'bh-2002', trackWidth: 18, y: 0, straight: [91, 2], pitAt: 300 },
 };
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
@@ -295,6 +321,7 @@ function build(id, cfg, dir) {
   const target = path.join(ROOT, 'src/engine/circuits', `${id}.json`);
   const data = JSON.parse(readFileSync(target, 'utf8'));
   const raw = project(path.join(dir, `${cfg.file}.json`));
+  if (cfg.reverse) raw.reverse();
   const hw = cfg.trackWidth / 2;
   const laneZ = hw + data.pitWidth / 2 + PIT_GAP_M;
   const need = laneZ + PIT_BUILDING_M + PADDOCK_MIN_M + hw + PADDOCK_MARGIN_M;
@@ -346,7 +373,7 @@ function build(id, cfg, dir) {
   const infield = nearestInfield(p, cfg.straight);
   data.paddockDepthM = Math.floor(Math.max(PADDOCK_MIN_M, Math.min(PADDOCK_FULL_M, infield - laneZ - PIT_BUILDING_M - hw - PADDOCK_MARGIN_M)));
   if (cfg.tunnel) data.tunnel = { from: lapT(cfg.tunnel[0]), to: lapT(cfg.tunnel[1]) };
-  if (cfg.sea) data.water = waterPolygon(curve, lapT(cfg.sea[0]), lapT(cfg.sea[1]), hw);
+  if (cfg.sea) data.water = waterPolygon(curve, lapT(cfg.sea[0]), lapT(cfg.sea[1]), hw, cfg.seaSide ?? -1);
   data.ref = ref.map(([x, z]) => [Math.round(x), Math.round(z)]);
   writeFileSync(target, format(data));
   console.log(id, JSON.stringify({
@@ -355,8 +382,8 @@ function build(id, cfg, dir) {
   }));
 }
 
-/** Air: dari sisi kiri ruas pelabuhan melebar jauh ke laut. */
-function waterPolygon(curve, from, to, hw) {
+/** Air: dari satu sisi ruas pelabuhan (-1 kiri, 1 kanan arah laju) melebar jauh ke laut. */
+function waterPolygon(curve, from, to, hw, side) {
   const shore = [];
   const normals = [];
   const steps = 40;
@@ -364,7 +391,7 @@ function waterPolygon(curve, from, to, hw) {
     const t = from + ((to - from) * i) / steps;
     const d = curve.getTangentAt(t);
     shore.push(curve.getPointAt(t));
-    normals.push({ x: d.z, z: -d.x });
+    normals.push({ x: -d.z * side, z: d.x * side });
   }
   const sum = normals.reduce((s, q) => ({ x: s.x + q.x, z: s.z + q.z }), { x: 0, z: 0 });
   const len = Math.hypot(sum.x, sum.z);

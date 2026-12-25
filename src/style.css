@@ -24,67 +24,119 @@ html, body, #app {
 
 .top-bar {
   position: fixed;
-  top: 10px;
-  left: 10px;
-  right: 10px;
-  height: 50px;
+  top: 8px;
+  left: 8px;
+  right: 8px;
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: thin;
   align-items: center;
-  justify-content: flex-start;
   gap: 8px;
-  padding: 5px 10px;
-  background: rgba(11, 17, 32, 0.88);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 12px;
-  z-index: 20;
+  z-index: 26;
+  pointer-events: none;
 }
-.top-bar::-webkit-scrollbar { height: 4px; }
-.top-bar::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 4px; }
-/* Kelompok kontrol bar atas: dipisah garis tipis, tiap kelompok satu fungsi */
-.bar-group { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.bar-group + .bar-group { padding-left: 10px; border-left: 1px solid rgba(148, 163, 184, 0.22); }
-.bar-end { margin-left: auto; }
-.top-bar button, .top-bar select { touch-action: manipulation; }
-.top-bar :focus-visible, .lang-opt:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
-.brand-dot { width: 9px; height: 9px; border-radius: 50%; background: #10b981; box-shadow: 0 0 8px #10b981; }
-.brand-name { font-weight: 800; letter-spacing: 0.08em; font-size: 13px; }
+.top-bar > * { pointer-events: auto; }
+.bar-actions { display: flex; gap: 8px; margin-left: auto; }
+/* Chip status balapan di kiri DRV; denyut 1x per detik, jauh di bawah ambang kedip yang berbahaya */
+.race-chip {
+  height: 36px;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: #1d4ed8;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 900;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  animation: chipPulse 1s ease-in-out infinite;
+}
+.race-chip.hidden { display: none; }
+.race-chip.mustpit { background: #b91c1c; }
+.race-chip.pit { background: #fbbf24; color: #111827; }
+.race-chip.wait { background: #065f46; }
+.race-chip svg { width: 16px; height: 16px; }
+@keyframes chipPulse { 50% { opacity: 0.6; } }
+@media (prefers-reduced-motion: reduce) { .race-chip { animation: none; } }
+/* Layar sempit: selama chip tampil, nama sirkuit mengalah dan isi tombol ditumpuk */
+@media (max-width: 960px) {
+  .top-bar:has(.race-chip:not(.hidden)) .race-circuit { display: none; }
+}
+@media (max-width: 760px) {
+  .top-bar:has(.race-chip:not(.hidden)), .top-bar:has(.race-chip:not(.hidden)) .bar-actions { gap: 4px; }
+  .top-bar:has(.race-chip:not(.hidden)) .bar-btn { padding: 0 5px; flex-direction: column; gap: 0; line-height: 1.15; }
+}
+.bar-btn {
+  min-width: 48px;
+  height: 44px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: rgba(11, 17, 32, 0.72);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  transition: background 0.15s;
+}
+.bar-btn:hover { background: rgba(51, 65, 85, 0.85); }
+.bar-btn:active { background: #475569; }
+.bar-btn small { font-size: 11px; font-weight: 600; color: #cbd5e1; }
+.bar-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.bar-btn.cyan { border-color: #38bdf8; color: #7dd3fc; }
+.bar-btn.box { min-width: 60px; background: rgba(29, 78, 216, 0.85); border-color: #60a5fa; }
+.bar-btn.box[aria-pressed='true'] { background: #dc2626; border-color: #fca5a5; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+.flag { display: inline-flex; vertical-align: middle; flex-shrink: 0; }
+.flag svg { width: 30px; height: 20px; border-radius: 3px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); }
+.race-circuit { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; font-weight: 700; text-shadow: 0 1px 4px #000; }
+.race-circuit > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.start-circuit { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 800; }
+.start-circuit small { font-size: 13px; font-weight: 600; color: #cbd5e1; }
+.brand-name { font-weight: 900; font-size: 18px; }
 .circuit-label { font-size: 12px; color: #94a3b8; padding-left: 6px; border-left: 1px solid rgba(148, 163, 184, 0.25); }
-.lap-pill { font-size: 12px; font-weight: 700; color: #f8fafc; background: #1e293b; padding: 3px 8px; border-radius: 6px; font-variant-numeric: tabular-nums; }
+.lap-pill { white-space: nowrap; font-size: 12px; font-weight: 700; color: #f8fafc; background: #1e293b; padding: 3px 8px; border-radius: 6px; font-variant-numeric: tabular-nums; }
 
 
 .lang-switch { display: inline-flex; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 8px; overflow: hidden; }
 .lang-opt { background: #1e293b; color: #94a3b8; border: 0; padding: 4px 10px; font-size: 11.5px; font-weight: 800; cursor: pointer; }
 .lang-opt[aria-pressed='true'] { background: #10b981; color: #06120e; }
 
-/* Popover (top layer): bar atas memakai overflow + backdrop-filter, panel fixed di dalamnya akan terpotong */
-.more-panel:popover-open { display: flex; }
-.more-panel {
+/* Popover (top layer): selalu di atas HUD, ditutup dengan Esc atau ketuk di luar */
+.settings-drawer:popover-open { display: flex; }
+.settings-drawer {
   position: fixed;
-  inset: 66px 10px auto auto;
+  inset: 0 auto 0 0;
   margin: 0;
-  max-height: calc(100dvh - 76px);
+  width: min(380px, 88vw);
+  height: 100dvh;
+  max-height: none;
   overflow-y: auto;
-  color: #e2e8f0;
+  overscroll-behavior: contain;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  background: rgba(11, 17, 32, 0.96);
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  border-radius: 12px;
-  z-index: 30;
+  gap: 14px;
+  padding: 10px 14px 20px;
+  color: #e2e8f0;
+  background: #0b1120;
+  border: 0;
+  border-right: 1px solid rgba(148, 163, 184, 0.3);
 }
-.more-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-
-@media (pointer: coarse) {
-  .top-bar .icon-btn, .top-bar select, .lang-opt { min-height: 38px; padding-left: 10px; padding-right: 10px; }
-  .more-panel .icon-btn, .more-panel select { min-height: 44px; min-width: 44px; }
-  .bar-group { gap: 8px; }
-}
+.settings-drawer::backdrop { background: rgba(4, 7, 15, 0.45); }
+.settings-drawer h3 { font-size: 13px; color: #94a3b8; margin-bottom: 6px; }
+.drawer-head { display: flex; align-items: center; gap: 10px; }
+.drawer-head .bar-btn { margin-left: auto; }
+.drawer-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.drawer-row + .drawer-row, .drawer-row + .speed-bar { margin-top: 8px; }
+.settings-drawer .icon-btn, .settings-drawer select, .settings-drawer .speed-btn, .settings-drawer .lang-opt { min-height: 44px; min-width: 44px; font-size: 13px; }
 
 .cam-btn, .icon-btn, select, .speed-btn, .hud-btn {
   background: #1e293b;
@@ -134,13 +186,13 @@ html, body, #app {
   z-index: 15;
   overflow: hidden;
 }
-body.force-touch .left-panel,
-body.force-touch .right-panel {
-  bottom: 136px;
-}
-
 .left-panel { left: 10px; width: 215px; }
 .right-panel { right: 10px; width: 270px; overflow-y: auto; }
+/* Desktop dengan tombol sentuh menyala: panel berhenti di atas tombolnya */
+@media (pointer: fine) and (min-width: 901px) {
+  body.force-touch .left-panel { bottom: calc(20px + var(--left-controls)); }
+  body.force-touch .right-panel { bottom: calc(20px + var(--gas)); }
+}
 
 .panel-title { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; color: #10b981; }
 .weather-box { background: #131c31; border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 8px; padding: 6px 8px; font-size: 11px; color: #cbd5e1; }
@@ -221,14 +273,7 @@ body.force-touch .right-panel {
 }
 .radio-head { font-size: 10.5px; font-weight: 700; color: #10b981; text-transform: uppercase; }
 .radio-msg { font-size: 12px; color: #f1f5f9; }
-.speed-bar {
-  display: flex;
-  gap: 4px;
-  background: rgba(11, 17, 32, 0.9);
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 999px;
-  padding: 4px 8px;
-}
+.speed-bar { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .touch-controls {
   display: none;
@@ -244,78 +289,35 @@ body.force-touch .right-panel {
 body.force-touch .touch-controls {
   display: flex;
 }
-.touch-cluster {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  pointer-events: auto;
-}
-.touch-cluster.left {
-  align-items: flex-start;
-}
-.touch-cluster.right {
-  align-items: flex-end;
-}
-.touch-row-secondary {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.touch-row-primary {
-  display: flex;
-  align-items: flex-end;
-  gap: 18px;
-}
+.touch-cluster { display: flex; align-items: flex-end; gap: 14px; }
 .touch-btn {
-  min-width: 42px;
-  min-height: 36px;
-  padding: 5px 9px;
-  border-radius: 10px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(15, 23, 42, 0.82);
-  color: #f8fafc;
-  font-size: 10px;
-  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  border-radius: 50%;
+  border: 3px solid rgba(226, 232, 240, 0.6);
+  background: rgba(15, 23, 42, 0.38);
+  color: #fff;
+  font-weight: 900;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
   cursor: pointer;
-  backdrop-filter: blur(6px);
   user-select: none;
+  -webkit-user-select: none;
   touch-action: none;
   position: relative;
-  transition: transform 0.08s ease, filter 0.08s ease;
 }
-/* Area tekan tak terlihat di luar tepi tombol (separuh jarak antar-tombol) agar mudah ditekan */
-.touch-btn::after {
-  content: '';
-  position: absolute;
-  inset: -4px;
-}
-.touch-row-primary .touch-btn::after {
-  inset: -9px;
-}
-.touch-row-primary .touch-btn {
-  min-width: 60px;
-  min-height: 58px;
-  border-radius: 16px;
-  font-size: 15px;
-  letter-spacing: 0.03em;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
-}
-#touchGasBtn {
-  min-width: 68px;
-  min-height: 64px;
-}
-.touch-btn:active {
-  transform: scale(0.93);
-  filter: brightness(1.18);
-}
-.touch-btn.steer {
-  background: rgba(30, 41, 59, 0.92);
-  border-color: rgba(148, 163, 184, 0.55);
-}
-.touch-btn.cyan { border-color: #38bdf8; color: #38bdf8; }
-.touch-btn.box { background: rgba(29, 78, 216, 0.9); border-color: #60a5fa; }
-.touch-btn.gas { background: rgba(16, 185, 129, 0.92); border-color: #34d399; color: #051b11; }
-.touch-btn.warn { background: rgba(220, 38, 38, 0.92); border-color: #f87171; }
+/* Area tekan tak terlihat sampai separuh jarak antar-tombol */
+.touch-btn::after { content: ''; position: absolute; inset: -7px; border-radius: 50%; }
+.touch-btn:active { filter: brightness(1.5); }
+:root { --steer: clamp(88px, 13vw, 112px); --gas: clamp(116px, 17vw, 144px); --shift: 56px; --left-controls: var(--steer); }
+body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
+.touch-btn.steer { width: var(--steer); height: var(--steer); }
+.touch-btn.steer svg { width: 48%; fill: currentColor; }
+.touch-btn.gas { width: var(--gas); height: var(--gas); font-size: 20px; background: rgba(16, 185, 129, 0.28); border-color: rgba(52, 211, 153, 0.85); }
+.touch-btn.warn { width: clamp(82px, 12vw, 100px); height: clamp(82px, 12vw, 100px); font-size: 16px; background: rgba(220, 38, 38, 0.32); border-color: rgba(248, 113, 113, 0.85); }
+.touch-cluster.left { display: grid; grid-template-columns: auto auto; gap: 10px 14px; justify-items: start; }
+.touch-btn.shift { width: var(--shift); height: var(--shift); font-size: 15px; }
 .touch-btn.hidden { display: none; }
 .icon-btn.manual-on { background: #10b981; border-color: #10b981; color: #051b11; }
 
@@ -446,42 +448,20 @@ body.force-touch .touch-controls {
     display: flex;
     bottom: 8px;
   }
-  .touch-btn {
-    min-width: 40px;
-    min-height: 34px;
-    padding: 4px 7px;
-    font-size: 9.5px;
-  }
-  .touch-row-primary .touch-btn {
-    min-width: 58px;
-    min-height: 56px;
-    font-size: 14px;
-  }
-  #touchGasBtn {
-    min-width: 66px;
-    min-height: 62px;
-  }
   .left-panel, .right-panel {
     width: 230px;
     display: none;
   }
   .left-panel.drawer-open, .right-panel.drawer-open {
     display: flex;
+    z-index: 27;
+    background: rgba(11, 17, 32, 0.96);
   }
   .bottom-dock {
     bottom: 12px;
     max-width: calc(100vw - 340px);
   }
-  .speed-bar {
-    padding: 3px 6px;
-    gap: 3px;
-  }
-  .speed-btn {
-    padding: 3px 6px;
-    font-size: 10px;
-  }
   .radio-banner { display: none; }
-  #gearBadge { display: none; }
 }
 
 /* Online Lobby Overlay & Incoming Invite Toast */
@@ -498,8 +478,8 @@ body.force-touch .touch-controls {
 }
 .lobby-overlay.hidden, .invite-toast.hidden { display: none; }
 .lobby-card {
-  width: min(820px, 100%);
-  max-height: 90vh;
+  width: min(920px, 100%);
+  max-height: 94dvh;
   overflow-y: auto;
   background: #0f172a;
   border: 1px solid rgba(56, 189, 248, 0.35);
@@ -520,7 +500,6 @@ body.force-touch .touch-controls {
 .lobby-header-actions { display: flex; gap: 8px; }
 .lobby-status { font-size: 11px; font-weight: 700; color: #f87171; }
 .lobby-status.is-online { color: #10b981; }
-.lobby-joined { margin-top: 4px; font-size: 12px; font-weight: 700; color: #facc15; }
 .lobby-row-actions button:disabled { opacity: 0.55; cursor: default; }
 .lobby-feedback {
   background: rgba(56, 189, 248, 0.14);
@@ -530,37 +509,38 @@ body.force-touch .touch-controls {
   padding: 8px 12px;
   border-radius: 8px;
 }
-.lobby-profile-bar, .lobby-create-row, .lobby-code-row, .lobby-host-box {
+.lobby-code-row {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
-.lobby-profile-bar label { font-size: 12px; color: #94a3b8; }
 .lobby-card input, .lobby-card select {
+  min-height: 44px;
   background: #1e293b;
   color: #f8fafc;
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  border: 1px solid rgba(148, 163, 184, 0.35);
   border-radius: 8px;
   padding: 6px 10px;
-  font-size: 12.5px;
+  font-size: 14px;
 }
-.lobby-card button, .invite-toast button {
+.lobby-card button:not(.garage button), .invite-toast button {
+  min-height: 44px;
   background: #1e293b;
   color: #f8fafc;
-  border: 1px solid rgba(148, 163, 184, 0.3);
+  border: 1px solid rgba(148, 163, 184, 0.35);
   border-radius: 8px;
-  padding: 6px 12px;
-  font-size: 12px;
+  padding: 6px 14px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
-.lobby-card button:hover, .invite-toast button:hover { background: #334155; }
-.lobby-card button.btn-primary, .invite-toast button.btn-primary {
+.lobby-card button:not(.garage button):hover, .invite-toast button:hover { background: #334155; }
+.lobby-card button.btn-primary:not(.garage button), .invite-toast button.btn-primary {
   background: #0284c7;
   border-color: #38bdf8;
 }
-.lobby-card button.btn-invite {
+.lobby-card button.btn-invite:not(.garage button) {
   background: #059669;
   border-color: #34d399;
 }
@@ -575,10 +555,8 @@ body.force-touch .touch-controls {
   gap: 10px;
 }
 .lobby-section h3 {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: #94a3b8;
+  font-size: 14px;
+  color: #cbd5e1;
   margin: 4px 0 0;
 }
 .lobby-list {
@@ -650,34 +628,28 @@ body.force-touch .touch-controls {
 .start-menu-overlay.hidden { display: none; }
 .start-menu-card {
   width: min(560px, 100%);
+  max-height: 94dvh;
+  overflow-y: auto;
   background: rgba(15, 23, 42, 0.95);
   border: 1px solid rgba(56, 189, 248, 0.35);
-  border-radius: 20px;
-  padding: 28px 26px;
-  text-align: center;
+  border-radius: 16px;
+  padding: 16px 20px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+  gap: 12px;
 }
-.start-menu-kicker {
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.2em;
-  color: #38bdf8;
-}
-.start-menu-title {
-  margin: 0;
-  font-size: clamp(28px, 6vw, 40px);
-  font-weight: 900;
-  letter-spacing: 0.04em;
-  color: #f8fafc;
-}
-.start-menu-sub {
-  margin: 0;
-  font-size: 13px;
-  color: #94a3b8;
-}
+/* Lengket di atas kartu: Kembali & Mulai balapan tetap terlihat saat garasi digulir */
+.start-menu-head { display: flex; align-items: center; gap: 10px; position: sticky; top: -16px; z-index: 1; margin: -16px -20px 0; padding: 12px 20px 8px; background: #0f172a; }
+.start-menu-head .lang-switch { margin-left: auto; }
+.menu-step-btn { min-height: 44px; padding: 0 16px; flex-shrink: 0; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.4); background: #1e293b; color: #f8fafc; font-size: 14px; font-weight: 800; cursor: pointer; }
+.menu-step-btn.primary { background: #10b981; border-color: #6ee7b7; color: #051b11; }
+.start-menu-card .hidden { display: none; }
+.start-menu-race { display: flex; flex-direction: column; gap: 12px; }
+.start-menu-head .lang-opt { min-height: 44px; min-width: 44px; }
+.start-menu-title { font-size: 30px; font-weight: 900; font-style: italic; }
+.start-menu-card.garage-step { width: min(960px, 100%); }
+.menu-circuit-row { display: flex; align-items: center; gap: 8px; }
+.menu-circuit-row .flag svg { width: 48px; height: 32px; }
 .start-menu-circuit {
   display: flex;
   flex-wrap: wrap;
@@ -711,11 +683,12 @@ body.force-touch .touch-controls {
   margin-top: 6px;
 }
 .mode-btn {
+  min-height: 64px;
   background: #131c31;
   color: #f8fafc;
   border: 1px solid rgba(148, 163, 184, 0.3);
   border-radius: 14px;
-  padding: 18px 14px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -807,8 +780,8 @@ body.force-touch .touch-controls {
 /* Circular Right-Side Gauges (Speed + Gear + Integrity, Zero Text) */
 .right-gauges-hud {
   position: fixed;
-  top: 140px;
-  right: 14px;
+  top: 72px;
+  right: 292px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -883,33 +856,6 @@ body.force-touch .touch-controls {
   color: #ecfdf5;
 }
 
-.pit-alert-banner {
-  position: fixed;
-  top: 66px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: rgba(127, 29, 29, 0.95);
-  border: 1px solid #f87171;
-  border-radius: 12px;
-  padding: 9px 16px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: #fef2f2;
-  font-size: 12.5px;
-  font-weight: 700;
-  z-index: 45;
-  box-shadow: 0 10px 28px rgba(220, 38, 38, 0.45);
-  animation: pitAlertPulse 1.1s ease-in-out infinite alternate;
-}
-.finish-wait-banner {
-  background: rgba(6, 78, 59, 0.95);
-  border-color: #34d399;
-  box-shadow: 0 10px 28px rgba(5, 150, 105, 0.45);
-  animation: none;
-}
-.pit-alert-banner.hidden { display: none; }
-
 /* Petunjuk tikungan: tengah atas, tepat di atas garis pandang ke jalan */
 .turn-hint {
   --advice: #22e07a;
@@ -929,9 +875,6 @@ body.force-touch .touch-controls {
 }
 .turn-hint[data-advice='lift'] { --advice: #ffc21a; }
 .turn-hint[data-advice='brake'] { --advice: #ff6b5e; }
-.pit-alert-banner:not(.hidden) ~ .turn-hint,
-.pit-alert-banner:not(.hidden) ~ .finish-wait-banner { top: 112px; }
-.pit-alert-banner:not(.hidden) ~ .finish-wait-banner:not(.hidden) ~ .turn-hint { top: 158px; }
 .turn-hint-arrow {
   width: 40px;
   height: 40px;
@@ -956,30 +899,132 @@ body.force-touch .touch-controls {
   text-align: center;
   white-space: nowrap;
 }
-@keyframes pitAlertPulse {
-  from { box-shadow: 0 0 12px rgba(239, 68, 68, 0.4); }
-  to { box-shadow: 0 0 26px rgba(239, 68, 68, 0.9); }
-}
 @media (pointer: coarse), (max-width: 900px) {
+  /* Berjajar: tegak lurus akan tertutup tombol gas */
   .right-gauges-hud {
     top: 112px;
-    right: 8px;
+    right: 10px;
+    flex-direction: row;
     gap: 8px;
   }
   .circle-gauge {
     width: 50px;
     height: 50px;
   }
-  .assist-stack { top: 62px; }
+  .assist-stack { top: 2px; }
   .speed-circle { font-size: 12.5px; }
   .gear-circle { font-size: 20px; }
   .integrity-circle { font-size: 11px; }
 }
 
-.start-menu-card { position: relative; }
-.start-menu-lang {
-  position: absolute;
-  top: 14px;
-  right: 14px;
+
+/* Garasi: tim, pembalap, ban, dan girboks (menu awal & room) */
+.garage { border: 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.garage legend { font-size: 14px; font-weight: 700; color: #cbd5e1; margin-bottom: 8px; }
+.garage button {
+  min-height: 48px;
+  border-radius: 10px;
+  border: 2px solid rgba(148, 163, 184, 0.3);
+  background: #131c31;
+  color: #f8fafc;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.garage button:hover:not(:disabled) { background: #1e293b; }
+.garage button[aria-pressed='true'] { border-color: #f8fafc; background: #24324d; }
+.garage button:disabled { opacity: 0.4; cursor: not-allowed; }
+.garage button small { display: block; font-size: 11px; color: #cbd5e1; }
+/* Satu baris per pilihan. 210px = nama terpanjang tanpa terlipat; layar lebar otomatis berjajar 2-4 kolom. */
+.garage-teams, .garage-tyres { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; position: relative; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #475569 transparent; }
+.garage-teams { grid-column: 1 / -1; max-height: 230px; }
+.garage-tyres { max-height: 180px; }
+.garage .garage-teams button, .garage .garage-tyres button { display: flex; align-items: center; gap: 10px; min-height: 48px; text-align: left; white-space: nowrap; }
+.garage-teams small, .garage-tyres small { margin-left: auto; }
+.garage .garage-teams button { padding: 5px 12px 5px 20px; position: relative; overflow: hidden; }
+.garage-teams button::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 8px; background: linear-gradient(var(--team) 70%, var(--accent) 0); }
+.garage-teams strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
+.garage-car { display: flex; align-items: center; justify-content: center; }
+.garage-car svg { width: 100%; max-height: 84px; }
+.garage-drivers { display: grid; gap: 6px; }
+.garage-drivers button { padding: 4px 10px; text-align: left; }
+.garage-drivers b { color: #7dd3fc; }
+.garage-name { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #cbd5e1; }
+.garage-name input { flex: 1; min-width: 0; min-height: 44px; background: #1e293b; color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 8px; padding: 6px 12px; font-size: 14px; }
+.garage-setup { grid-column: 1 / -1; display: grid; gap: 8px; }
+.garage .garage-tyres button { padding: 5px 12px; }
+.garage-tyres i {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 4px solid var(--tyre);
+  background: #05080f;
+  font-style: normal;
+  font-weight: 900;
+}
+.garage-gears { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.garage-gears button[aria-pressed='true'], .garage-tyres button[aria-pressed='true'] { border-color: #34d399; }
+
+/* Room: pengaturan host, pemain, dan tombol siap */
+.lobby-settings { display: grid; grid-template-columns: 1.4fr 1fr 1fr 0.8fr auto; gap: 8px; align-items: end; }
+.lobby-settings label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 13px; color: #cbd5e1; }
+.lobby-settings .flag svg { width: 24px; height: 16px; }
+.lobby-settings select:disabled { opacity: 0.75; }
+.in-room #lobbyCreateBtn, .in-room .lobby-join { display: none; }
+.in-room .lobby-grid { grid-template-columns: 1fr; }
+.lobby-room { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; background: #131c31; }
+.lobby-room-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.lobby-room p { font-size: 12.5px; color: #cbd5e1; }
+.lobby-card button.btn-ready:not(.garage button) { flex: 1; min-width: 130px; min-height: 52px; font-size: 17px; font-weight: 900; background: #10b981; border-color: #6ee7b7; color: #051b11; }
+.lobby-card button.btn-ready[aria-pressed='true']:not(.garage button) { background: #1e293b; color: #f8fafc; }
+.lobby-players { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; }
+.lobby-players li { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 12px; border-radius: 8px; background: #0f172a; box-shadow: inset 6px 0 0 var(--team); font-size: 13px; }
+.lobby-players li > span { flex: 1; min-width: 0; font-weight: 700; }
+.lobby-players small { display: block; font-size: 11.5px; font-weight: 500; color: #cbd5e1; }
+.lobby-players em { font-style: normal; font-size: 12px; font-weight: 700; color: #fbbf24; }
+.lobby-players em.is-ready { color: #34d399; }
+@media (max-width: 720px) {
+  .lobby-settings { grid-template-columns: 1fr 1fr; }
 }
 
+.gl-notice {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(360px, 90vw);
+  height: fit-content;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-radius: 12px;
+  background: #0b1120;
+  border: 1px solid #fbbf24;
+  font-size: 14px;
+  line-height: 1.5;
+  z-index: 80;
+}
+.gl-notice .hud-btn { min-height: 44px; font-size: 14px; }
+@media (max-width: 760px) {
+  .race-circuit > span:last-child { display: none; }
+}
+
+/* HP landscape: peta tepat di bawah baris atas dan berhenti di atas tombol setir dan gigi, indikator berhenti di atas tombol gas */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 480px) {
+  .live-track-widget { top: 58px; max-height: calc(100dvh - 58px - 8px - var(--left-controls) - 8px); overflow: hidden; }
+  .live-rank-header { flex: none; }
+  .room-rank-list { flex: none; max-height: 40px; overflow: hidden; }
+  #trackMinimapCanvas { flex: 0 1 auto; min-height: 0; object-fit: contain; }
+  .right-gauges-hud { top: min(112px, calc(100dvh - 8px - var(--gas) - 56px)); }
+  .side-mirror-frame.left { left: 166px; width: 100px; }
+}
+/* Gigi manual di layar sangat pendek: posisi di kiri, peta di kanannya, supaya peta tetap terbaca */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 370px) {
+  body.manual-gears { --shift: 48px; }
+  body.manual-gears .live-track-widget { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 3px 8px; width: 224px; height: calc(100dvh - 58px - 8px - var(--left-controls) - 8px); padding: 4px 8px; }
+  body.manual-gears .room-rank-list { align-content: start; align-items: start; }
+  body.manual-gears #trackMinimapCanvas { grid-area: 1 / 2 / 3 / 3; width: 100%; height: 100%; }
+  body.manual-gears .side-mirror-frame.left { left: 242px; }
+}
