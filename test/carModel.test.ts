@@ -15,11 +15,11 @@ test('Geometri mobil: tanpa NaN, normal valid, hemat segitiga, dalam batas ukura
   }
   const tris = (k: keyof typeof g) => (g[k].index?.count ?? g[k].attributes.position.count) / 3;
   const total =
-    tris('body') + tris('detail') + tris('drs') +
+    tris('body') + tris('detail') + tris('drs') + tris('fine') +
     2 * (tris('frontWheel') + tris('rearWheel') + tris('frontRing') + tris('rearRing'));
   console.log('segitiga per mobil:', total);
-  assert.ok(total <= 3500, `segitiga ${total}`);
-  for (const key of ['body', 'detail'] as const) {
+  assert.ok(total <= 9000, `segitiga ${total}`);
+  for (const key of ['body', 'detail', 'fine'] as const) {
     g[key].computeBoundingBox();
     const { min, max } = g[key].boundingBox!;
     assert.ok(Math.max(-min.x, max.x) <= 1.2 && Math.max(-min.z, max.z) <= 2.85, `${key} terlalu lebar/panjang`);

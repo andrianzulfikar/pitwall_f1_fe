@@ -67,14 +67,15 @@ export class Baker {
     this.add(new THREE.BoxGeometry(w, h, d), color, x, y, z, rotY);
   }
 
-  build(group: THREE.Group, disposables: Disposables): void {
+  build(group: THREE.Group, disposables: Disposables, castShadow = true): void {
     if (this.parts.length === 0) return;
     const geo = mergeGeometries(this.parts);
     for (const p of this.parts) p.dispose();
     this.parts.length = 0;
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    mat.userData.surface = 'concrete';
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.castShadow = true;
+    mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
     group.add(mesh);
     disposables.push(geo, mat);

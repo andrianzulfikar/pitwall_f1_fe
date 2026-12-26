@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AiTrack, aiSteer } from '../src/engine/AiDriver';
+import { F1_TEAMS } from '../src/core/teams';
 import { RaceSimulation } from '../src/engine/RaceSimulation';
 
 const LEN = 3000;
@@ -105,4 +106,46 @@ test('AI: langkah waktu 0 (dua frame berwaktu sama) tidak menghasilkan NaN', () 
   const { sim, ai } = straight(9, [{ at: 100, lane: 2, kmh: 200 }]);
   sim.step(0);
   assert.ok(Number.isFinite(ai.headingOffset) && Number.isFinite(ai.laneOffset) && Number.isFinite(ai.speedKmh));
+});
+
+test('Laju puncak tim: yang ditampilkan sama dengan yang dicapai mobil pemain, dan AI tim kuat jauh lebih cepat', () => {
+  const byLevel = F1_TEAMS.map((_, i) => i).sort((a, b) => F1_TEAMS[b].level - F1_TEAMS[a].level);
+  const [best, worst] = [byLevel[0], byLevel[9]];
+  assert.ok(F1_TEAMS[best].topSpeedKmh > F1_TEAMS[worst].topSpeedKmh + 10);
+  const single = (team: number) => {
+    const sim = new RaceSimulation();
+    sim.racePhase = 'racing';
+    sim.setTotalLaps(30);
+    const d = sim.drivers[team * 2];
+    sim.drivers = [d];
+    d.laneOffset = 0;
+    return { sim, d };
+  };
+  for (const team of [best, worst]) {
+    const { sim, d } = single(team);
+    sim.worldTrackLengthMeters = 50_000;
+    // DRS menambah laju di atas angka yang ditampilkan
+    sim.safetyCarActive = false;
+    (sim as unknown as { drsAllowed: () => boolean }).drsAllowed = () => false;
+    sim.setManualInput(d.id, 0, 1, 0);
+    d.speedKmh = 200;
+    for (let i = 0; i < 1000; i++) sim.step(0.05);
+    assert.ok(Math.abs(d.speedKmh - F1_TEAMS[team].topSpeedKmh) < 3, `${d.speedKmh.toFixed(0)} vs ${F1_TEAMS[team].topSpeedKmh}`);
+  }
+  const lapSec = (team: number) => {
+    const { sim, d } = single(team);
+    sim.manualDriveEnabled = false;
+    d.isPlayer = false;
+    sim.worldTrackLengthMeters = LEN;
+    sim.setTrackCurvature(corner);
+    let sec = 0;
+    for (; d.totalProgress < 2; sec += 0.05) {
+      d.boxRequested = false;
+      sim.step(0.05);
+    }
+    return sec / 2;
+  };
+  const [fast, slow] = [lapSec(best), lapSec(worst)];
+  console.log(`lap AI: terbaik ${fast.toFixed(1)} dtk, terlemah ${slow.toFixed(1)} dtk`);
+  assert.ok(fast < slow * 0.95, `${fast} vs ${slow}`);
 });

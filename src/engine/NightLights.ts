@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CircuitBounds } from './circuits';
 import { addMesh, Baker, canvasTexture, Disposables, Point, Quads } from './geometry';
 import { PitLayout } from './PitBays';
+import { photoUniforms, SURFACE_PARS, surfaceGlossChunk, SurfaceKind, surfaceNormalChunk, surfaceUniforms } from './Surface';
 import { BARRIER_OFFSET_M, barrierPoint, barrierSegments, inStand, isClear, Sample, Site, StandPlan, terrainY } from './trackLayout';
 
 /** Jarak antar tiang di satu sisi (m): lurus & tikungan. Dua sisi berselang-seling. */
@@ -133,10 +134,11 @@ type Uniforms = Record<'uLightMap' | 'uLightRect' | 'uNight' | 'uWet', THREE.IUn
 
 /** Siang: tidak berubah (uNight 0). Malam: gelap di luar peta cahaya; emisif (papan, jendela) tidak ikut gelap. */
 function patchMaterial(mat: THREE.MeshLambertMaterial, uniforms: Uniforms): void {
+  const kind: SurfaceKind = mat.userData.surface ?? 'solid';
   mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
+    Object.assign(shader.uniforms, uniforms, surfaceUniforms, photoUniforms(kind));
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vNightXZ;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPos;')
       .replace(
         '#include <project_vertex>',
         `#include <project_vertex>
@@ -144,16 +146,18 @@ function patchMaterial(mat: THREE.MeshLambertMaterial, uniforms: Uniforms): void
         #ifdef USE_INSTANCING
           nightPos = instanceMatrix * nightPos;
         #endif
-        vNightXZ = (modelMatrix * nightPos).xz;`
+        vWorldPos = (modelMatrix * nightPos).xyz;`
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec2 vNightXZ;\nuniform sampler2D uLightMap;\nuniform vec3 uLightRect;\nuniform float uNight;\nuniform float uWet;'
+        `#include <common>${SURFACE_PARS}\nuniform sampler2D uLightMap;\nuniform vec3 uLightRect;\nuniform float uNight;\nuniform float uWet;`
       )
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${surfaceNormalChunk(kind, !!mat.map)}`)
       .replace(
         '#include <opaque_fragment>',
-        `vec2 nightUv = (vNightXZ - uLightRect.xy) * uLightRect.z;
+        `${surfaceGlossChunk(kind)}
+        vec2 nightUv = (vWorldPos.xz - uLightRect.xy) * uLightRect.z;
         vec2 lamp = texture2D(uLightMap, vec2(nightUv.x, 1.0 - nightUv.y)).rg;
         vec3 lit = (outgoingLight - totalEmissiveRadiance) * (${DARK_LEVEL} + ${LIGHT_GAIN} * lamp.r)
           + totalEmissiveRadiance + uWet * lamp.g * vec3(0.5, 0.46, 0.38);
@@ -161,7 +165,7 @@ function patchMaterial(mat: THREE.MeshLambertMaterial, uniforms: Uniforms): void
         #include <opaque_fragment>`
       );
   };
-  mat.customProgramCacheKey = () => 'night-lightmap';
+  mat.customProgramCacheKey = () => `night-lightmap-${kind}`;
 }
 
 /* ---------- Titik cahaya: halo lampu, untaian LED, lampu tribun & pit ---------- */
@@ -204,7 +208,7 @@ function glowPoints(site: Site, masts: Mast[], stands: StandPlan[], layout: PitL
 
   // Garasi (bawah kanopi) & garis atap gedung pit; ukuran mengikuti gedung di TracksideBuildings
   const bayZ = layout.laneZ + layout.bayOffsetM;
-  for (const { x } of layout.bays) {
+  for (const x of layout.teamX) {
     for (let dx = -4.5; dx <= 4.5; dx += 3) {
       add(x + dx, 4.7, bayZ - 3.6, 1.2, 0xdff3ff);
       add(x + dx, 11.9, bayZ + 8.5, 1.1, WARM);

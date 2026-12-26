@@ -29,6 +29,10 @@ const AUDIO_FILES: Record<SfxName | 'rain_ambience' | 'engine_real', string> = {
   ers_boost: '/audio/ers_boost.mp3',
 };
 
+/** Suara balapan diredam ke porsi ini selama radio tim berbicara; volume radionya sendiri. */
+const DUCKED_GAIN = 0.22;
+const RADIO_GAIN = 1.1;
+
 const GEAR_SPEED_BOUNDS = [0, 72, 118, 162, 202, 240, 274, 304, 360];
 
 function makeSoftClipCurve(amount = 2.4): Float32Array<ArrayBuffer> {
@@ -74,6 +78,75 @@ export class AudioManager {
 
   private silentUnlocked = false;
 
+  /** Semua suara balapan lewat sini supaya bisa diredam bersama; radio tim tidak. */
+  private raceGain: GainNode | null = null;
+  private readonly radioBuffers = new Map<string, Promise<AudioBuffer | null>>();
+  private radioSource: AudioBufferSourceNode | null = null;
+  private radioLoading = false;
+
+  /** Pesan radio masih dimuat atau terdengar. */
+  public get radioBusy(): boolean {
+    return this.radioLoading || this.radioSource !== null;
+  }
+
+  private raceBus(): GainNode {
+    if (!this.raceGain) {
+      this.raceGain = this.ctx!.createGain();
+      this.raceGain.connect(this.ctx!.destination);
+    }
+    return this.raceGain;
+  }
+
+  private duckRace(on: boolean): void {
+    if (this.ctx) this.raceBus().gain.setTargetAtTime(on ? DUCKED_GAIN : 1, this.ctx.currentTime, on ? 0.06 : 0.25);
+  }
+
+  private loadRadio(url: string): Promise<AudioBuffer | null> {
+    let pending = this.radioBuffers.get(url);
+    if (!pending) {
+      pending = fetch(url)
+        .then(async (res) => (res.ok ? this.ctx!.decodeAudioData(await res.arrayBuffer()) : null))
+        .catch((err) => {
+          logger.warn('Failed to load team radio', { url, err: String(err) });
+          // Dicoba lagi saat pesan ini dipakai berikutnya
+          this.radioBuffers.delete(url);
+          return null;
+        });
+      this.radioBuffers.set(url, pending);
+    }
+    return pending;
+  }
+
+  /** Putar rekaman radio tim dan kecilkan suara balapan selama itu. `onStart` dipanggil saat benar-benar mulai. */
+  public playRadio(url: string, onStart?: () => void): void {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') {
+      // Suara mati: teksnya tetap tampil
+      onStart?.();
+      return;
+    }
+    this.radioLoading = true;
+    void this.loadRadio(url).then((buf) => {
+      this.radioLoading = false;
+      onStart?.();
+      if (!buf || !this.ctx || !this.enabled) return;
+      this.radioSource?.stop();
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const gain = this.ctx.createGain();
+      gain.gain.value = RADIO_GAIN;
+      src.connect(gain).connect(this.ctx.destination);
+      src.onended = () => {
+        // Pesan baru mungkin sudah mulai: peredaman tetap miliknya
+        if (this.radioSource !== src) return;
+        this.radioSource = null;
+        this.duckRace(false);
+      };
+      this.radioSource = src;
+      this.duckRace(true);
+      src.start();
+    });
+  }
+
   public unlock(): void {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -118,6 +191,7 @@ export class AudioManager {
 
   public setEnabled(on: boolean): void {
     this.enabled = on;
+    if (!on) this.radioSource?.stop();
     if (!on && this.ctx) {
       const now = this.ctx.currentTime;
       this.engineMasterGain?.gain.setTargetAtTime(0, now, 0.05);
@@ -138,7 +212,7 @@ export class AudioManager {
     src.buffer = buf;
     const gain = this.ctx.createGain();
     gain.gain.value = volume;
-    src.connect(gain).connect(this.ctx.destination);
+    src.connect(gain).connect(this.raceBus());
     src.start();
   }
 
@@ -154,7 +228,7 @@ export class AudioManager {
     source.loop = true;
     const gain = this.ctx.createGain();
     gain.gain.value = 0;
-    source.connect(gain).connect(this.ctx.destination);
+    source.connect(gain).connect(this.raceBus());
     source.start();
     return { source, gain };
   }
@@ -181,7 +255,7 @@ export class AudioManager {
     const master = ctx.createGain();
     master.gain.value = 0;
 
-    shaper.connect(lowpass).connect(peak).connect(master).connect(ctx.destination);
+    shaper.connect(lowpass).connect(peak).connect(master).connect(this.raceBus());
 
     const oscMain = ctx.createOscillator();
     oscMain.type = 'sawtooth';
@@ -316,7 +390,7 @@ export class AudioManager {
         }
         const gain = this.ctx.createGain();
         gain.gain.value = 0;
-        src.connect(gain).connect(this.ctx.destination);
+        src.connect(gain).connect(this.raceBus());
         src.start(0, 0.25);
         this.realEngineSource = src;
         this.realEngineGain = gain;

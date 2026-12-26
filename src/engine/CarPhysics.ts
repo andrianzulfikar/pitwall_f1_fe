@@ -101,7 +101,7 @@ const ERS_HARVEST_CHARGE_PER_S = 2.8;
 const ENGINE_BRAKE_N = 3000;
 /** Di atas batas kecepatan (safety car/rusak/limiter gigi) mobil diperlambat sekuat ini. */
 const LIMITER_BRAKE_N = 6000;
-/** Traksi minimum (m/s²) di bawah 60 km/h supaya mobil selalu bisa keluar dari rumput. */
+/** Traksi minimum (m/s²) di bawah 60 km/h supaya mobil selalu bisa berangkat, juga di jalan licin. */
 const TRACTION_FLOOR_MS2 = 4.6;
 const TRACTION_FLOOR_BELOW_MS = 60 / 3.6;
 /** Saat setir dibelokkan, lantai itu menyisakan grip belakang supaya mobil tetap berbelok di rumput basah. */
@@ -130,6 +130,11 @@ const FOOT_MARGIN = 0.9;
 /** Mundur: rem ditekan lagi setelah mobil berhenti. */
 const REVERSE_ACCEL_MS2 = 4;
 const REVERSE_TOP_MS = 25 / 3.6;
+/** Di rumput & kerikil: mundur langsung aktif saat rem ditahan di bawah laju ini, dan boleh lebih cepat. */
+const LOOSE_REVERSE_BELOW_MS = 1.5;
+const LOOSE_REVERSE_TOP_MS = 40 / 3.6;
+/** Laju puncak (km/h) dengan tenaga standar tanpa DRS; dasar menghitung tenaga tiap tim. */
+const BASE_TOP_KMH = 328;
 const STANDSTILL_MS = 0.4;
 
 // Benturan pembatas: putaran (rad/s) per m/s benturan
@@ -179,6 +184,8 @@ export interface CarEnv {
   battery: number;
   manualGear: number | null;
   drsAllowed: boolean;
+  /** > 0 di rumput & kerikil: dorongan minimum (m/s²) maju dan mundur supaya mobil tidak terjebak. */
+  looseGroundPush: number;
 }
 
 export interface CarState {
@@ -294,6 +301,9 @@ export function autoGearFor(speedKmh: number): number {
 
 const rpmAt = (speedKmh: number, gear: number): number => (speedKmh / GEAR_REDLINE_KMH[gear]) * MAX_RPM;
 
+/** Pengali tenaga supaya laju puncak mobil = `topKmh`: di laju puncak tenaga sebanding v³. */
+export const teamPowerFactor = (topKmh: number): number => (topKmh / BASE_TOP_KMH) ** 3;
+
 export function groundEffect(speedMs: number): number {
   return 1 + GROUND_EFFECT_MAX * Math.min(1, (speedMs / GROUND_EFFECT_FULL_MS) ** 2);
 }
@@ -395,8 +405,9 @@ export function buttonBrake(steer: number, speedMs: number, grip: number): numbe
 }
 
 /** Mundur baru aktif bila rem dilepas lalu ditekan lagi saat mobil sudah diam; gas mengembalikannya ke maju. */
-function updateReverse(car: CarState, input: CarInput): void {
+function updateReverse(car: CarState, input: CarInput, loose: boolean): void {
   if (input.throttle > 0) car.reverse = false;
+  else if (loose && input.brake > 0 && Math.hypot(car.vx, car.vy) < LOOSE_REVERSE_BELOW_MS) car.reverse = true;
   if (Math.hypot(car.vx, car.vy) > STANDSTILL_MS) car.reverseArmed = false;
   else if (input.brake === 0) car.reverseArmed = true;
   else if (car.reverseArmed && input.throttle === 0) car.reverse = true;
@@ -475,7 +486,7 @@ function nextSlide(slide: number, demand: number, peak: number, dt: number): num
 /** Satu substep (dt <= PHYSICS_DT). Mengembalikan n_dot (m/s, positif = kanan). `psi` diputar tanpa kelengkungan jalan. */
 export function stepCar(car: CarState, input: CarInput, env: CarEnv, dt: number): number {
   const m = env.massKg;
-  updateReverse(car, input);
+  updateReverse(car, input, env.looseGroundPush > 0);
   updateSteer(car, input.steer, dt);
   car.throttle = approach(car.throttle, input.throttle, THROTTLE_RATE_IN, THROTTLE_RATE_OUT, dt);
   car.brake = approach(car.brake, car.reverse ? 0 : input.brake, BRAKE_RATE_IN, BRAKE_RATE_OUT, dt);
@@ -511,7 +522,8 @@ export function stepCar(car: CarState, input: CarInput, env: CarEnv, dt: number)
   let heatR = 0;
   let resist = dragN(speed, car.drs) + ROLLING_RESISTANCE * (loadF + loadR) + env.dragPerS * speed * m;
   if (car.reverse) {
-    if (v > -REVERSE_TOP_MS) fxR = -REVERSE_ACCEL_MS2 * m * input.brake;
+    const loose = env.looseGroundPush > 0;
+    if (v > -(loose ? LOOSE_REVERSE_TOP_MS : REVERSE_TOP_MS)) fxR = -(loose ? env.looseGroundPush : REVERSE_ACCEL_MS2) * m * input.brake;
   } else {
     if (car.brake > 0) {
       // Depan hidrolik murni. Belakang brake-by-wire: MGU-K memanen dulu, sisanya cakram, jadi totalnya tetap sesuai pedal
@@ -547,11 +559,13 @@ export function stepCar(car: CarState, input: CarInput, env: CarEnv, dt: number)
   axleForce(fxF, peakF * pacejkaLateral(slipF), peakF, car.slideFront, slipF, 1, frontForce);
   axleForce(fxR, peakR * pacejkaLateral(slipR, REAR_PEAK_SLIP_RAD), peakR, car.slideRear, slipR, fxR * forward > 0 ? SPIN_SLIP_RATIO : 1, rearForce);
   if (car.throttle > 0 && !car.reverse && car.brake === 0 && speed < TRACTION_FLOOR_BELOW_MS && overKmh < 0) {
-    const floor = TRACTION_FLOOR_MS2 * m;
+    const floor = Math.max(TRACTION_FLOOR_MS2, env.looseGroundPush) * m;
     const turning = Math.min(1, Math.abs(car.steer) / TRACTION_FLOOR_STEER_FULL);
     const cap = floor + (Math.min(floor, peakR * TRACTION_FLOOR_GRIP_SHARE) - floor) * turning;
     rearForce.x = Math.max(rearForce.x, cap * car.throttle);
   }
+  // Mundur di tanah lepas tidak dibatasi grip ban
+  if (car.reverse && env.looseGroundPush > 0) rearForce.x = Math.min(rearForce.x, fxR);
 
   const sin = Math.sin(car.delta);
   const cos = Math.cos(car.delta);

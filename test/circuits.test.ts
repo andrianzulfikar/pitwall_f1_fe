@@ -67,7 +67,7 @@ for (const { data, trackCurve, pitCurve, pitLayout, dense } of loaded) {
       assert.ok(Math.abs(p.z - 20) < 0.5 && Math.abs(p.y - trackCurve.getPointAt(0).y) < 0.1, `s=${s}: z=${p.z.toFixed(2)} y=${p.y}`);
     }
     // Grid mundur dari t=0,996 berada di samping pit: pit keluar sebelum garis lap, semua teluk di rentang grid
-    const bays = pitLayout.bays;
+    const bays = pitLayout.teamX.map((x) => ({ x }));
     assert.ok(bays[0].x > trackCurve.getPointAt(1 - 420 / data.lengthMeters).x);
     assert.ok(pitCurve.getPointAt(1).x < trackCurve.getPointAt(0).x);
     assert.ok(bays[bays.length - 1].x - bays[0].x >= PIT_BAY_SPACING_M * (bays.length - 1) - 1);
@@ -81,7 +81,7 @@ for (const { data, trackCurve, pitCurve, pitLayout, dense } of loaded) {
     }
     const back = pitLayout.laneZ + pitLayout.bayOffsetM + 4.2 + 6 + 7;
     for (const p of dense) {
-      if (Math.abs(p.z - 20) < 1 || p.x < pitLayout.bays[0].x - 8 || p.x > pitLayout.bays[9].x + 22) continue;
+      if (Math.abs(p.z - 20) < 1 || p.x < pitLayout.bays[0].x - 8 || p.x > pitLayout.teamX[9] + 22) continue;
       assert.ok(p.z - hw > back || p.z + hw < 20, `ruas di z=${p.z.toFixed(0)} menabrak gedung pit (belakang ${back.toFixed(0)})`);
     }
   });

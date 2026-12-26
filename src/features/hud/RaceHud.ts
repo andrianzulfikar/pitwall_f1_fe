@@ -139,6 +139,8 @@ export class RaceHud {
     // Lap mobil pemain sendiri, bukan lap pemimpin balapan
     const ownLap = this.sim.drivers.find((d) => d.id === this.selectedDriverId)?.lap ?? 1;
     this.lapBadge.textContent = `LAP ${Math.min(this.sim.totalLaps, ownLap)} / ${this.sim.totalLaps}`;
+    // Lap latihan & formasi tidak dihitung
+    this.lapBadge.classList.toggle('hidden', this.sim.racePhase === 'formation');
     this.teamTitle.textContent = playerDrivers[0] ? F1_TEAMS[playerDrivers[0].teamIndex].name : '';
     this.teamCardsRoot.innerHTML = playerDrivers.map((d) => this.renderDriverCard(d)).join('');
     this.renderRacePhaseOverlays(standings);
@@ -212,7 +214,7 @@ export class RaceHud {
     const pos = this.sim.getStandings().findIndex((x) => x.id === d.id) + 1;
     const tempStatus = d.tyreTemp > 104 ? 'HOT' : d.tyreTemp < 76 ? 'COLD' : 'IDEAL';
     // "Box" = istilah radio F1 untuk pit stop; di UI ditulis "Masuk Pit" supaya jelas
-    const mustPit = RaceSimulation.mustPit(d);
+    const mustPit = RaceSimulation.mustPit(d) || this.sim.weatherTyre(d) !== null;
     const boxLabel =
       d.pitState !== 'track'
         ? t('DI PIT')

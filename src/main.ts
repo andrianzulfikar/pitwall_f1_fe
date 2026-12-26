@@ -5,13 +5,16 @@ import { CIRCUIT_INFO, circuitOptionsHtml, flagHtml, parseCircuitId } from './co
 import { GamepadController } from './core/GamepadController';
 import { installGlobalErrorHandlers, logger } from './core/logger';
 import { CircuitId } from './engine/circuits';
-import { DriverState, ErsMode, PaceMode, RaceSimulation, TyreCompound, Weather } from './engine/RaceSimulation';
+import { DriverState, ErsMode, PaceMode, PRACTICE_LAPS, RaceSimulation, TyreCompound, Weather } from './engine/RaceSimulation';
 import { autoGearFor, buttonBrake } from './engine/CarPhysics';
 import { SceneManager } from './engine/SceneManager';
+import { createDamageMap } from './features/hud/DamageMap';
 import { chipContent, createRaceChip } from './features/hud/RaceChip';
 import { RaceHud } from './features/hud/RaceHud';
 import { TrackMinimap } from './features/hud/TrackMinimap';
 import { TurnHint } from './features/hud/TurnHint';
+import { TyreCall } from './features/hud/TyreCall';
+import { RADIO_LINES, radioState, TeamRadio } from './features/radio/TeamRadio';
 import { Garage, teamIndexOf } from './features/garage/Garage';
 import { OnlineLobby, TIME_LABEL } from './features/lobby/OnlineLobby';
 import { ConnectRoomOptions, MultiplayerService } from './services/MultiplayerService';
@@ -94,6 +97,8 @@ const sim = new RaceSimulation(
   }
 );
 
+sim.changeableWeather = true;
+
 function setCameraByPreset(preset: CameraPreset): void {
   currentCamIndex = CAMERA_ORDER.indexOf(preset);
   cameraSelect.value = preset;
@@ -161,12 +166,14 @@ const gamepad = new GamepadController({
   onSwitchDriver: switchActiveDriver,
   onStepPace: stepSelectedPace,
   onStepErs: stepSelectedErs,
-  onToggleBox: () => toggleSelectedPit(),
+  onToggleBox: () => {
+    if (!tyreCall.accept()) toggleSelectedPit();
+  },
   onCycleTyre: () => {
     const d = sim.drivers.find((x) => x.id === hud.selectedDriverId);
     if (!d) return;
     const next = (TYRE_ORDER.indexOf(d.nextTyre) + 1) % TYRE_ORDER.length;
-    sim.setDriverNextTyre(d.id, TYRE_ORDER[next]);
+    sim.setDriverNextTyre(d.id, TYRE_ORDER[next], !tyreCall.picking);
     mp.sendCommand(d.id, 'tyre', TYRE_ORDER[next]);
     hud.render();
   },
@@ -224,7 +231,21 @@ function prepareCar(freshGrid = true): void {
   hud.render();
 }
 
+const teamRadio = new TeamRadio((key) => {
+  const lang = getLang();
+  audio.playRadio(`/audio/radio/${lang}/${key}.mp3`, () => hud.showRadio({ speaker: 'Race Engineer', lap: sim.getLeaderLap(), text: RADIO_LINES[key][lang] }));
+}, () => audio.radioBusy);
+/** Mobil yang disetir pemain sedang di rumput atau kerikil sekian dtk (menginjak sebentar tidak dihitung). */
+const OFF_TRACK_RADIO_SEC = 1.5;
+let offTrackSec = 0;
+
 const turnHint = new TurnHint(sim);
+const tyreCall = new TyreCall(document.getElementById('tyreCall')!, sim, (d, compound) => {
+  sim.setDriverNextTyre(d.id, compound);
+  mp.sendCommand(d.id, 'tyre', compound);
+  hud.render();
+});
+const updateDamageMap = createDamageMap(document.getElementById('damageMap')!);
 const guideBtn = document.getElementById('guideBtn')!;
 let guideOn = localStorage.getItem(GUIDE_STORAGE_KEY) !== 'off';
 function syncGuideBtn(): void {
@@ -271,6 +292,8 @@ function updateDamageHud(): void {
     integrityCircle.style.setProperty('--ring', ringColor);
   }
   updateRaceChip(chipContent(sim, d, sim.manualDriveEnabled));
+  updateDamageMap(d);
+  rainBtn.classList.toggle('rain-on', sim.rainActive);
 }
 
 sceneManager = new SceneManager(
@@ -339,7 +362,7 @@ sceneManager = new SceneManager(
         activeDriver.speedKmh,
         isDrivingThis ? sim.manualGripUsage : 0,
         isDrivingThis && sim.manualSurface === 'kerb',
-        isDrivingThis && underWay && sim.speedMultiplier > 0
+        isDrivingThis && underWay && !sim.paused
       );
 
       // Data fisika hanya berlaku selama mobil ini benar-benar dihitung (bukan di pit, hitung mundur, atau mode server)
@@ -347,14 +370,18 @@ sceneManager = new SceneManager(
         isDrivingThis && sim.car.id === activeDriver.id && activeDriver.pitState === 'track' && underWay && !sim.isRemoteControlled;
       const activeGear = audio.updateEngine(
         activeDriver.speedKmh,
-        underWay && sim.speedMultiplier > 0,
+        underWay && !sim.paused,
         physicsLive ? sim.car.gear : sim.gearboxMode === 'manual' ? sim.manualGear : undefined,
         physicsLive ? sim.car.rpm : undefined
       );
       updateAssistHud(activeDriver, physicsLive && sim.car.drs);
-      const showGuide = guideOn && isDrivingThis && activeDriver.pitState === 'track' && underWay && !sim.isRemoteControlled;
+      const loose = physicsLive && (sim.manualSurface === 'grass' || sim.manualSurface === 'gravel');
+      offTrackSec = loose ? offTrackSec + dt : 0;
+      if (!sim.paused) teamRadio.update(radioState(sim, activeDriver, offTrackSec > OFF_TRACK_RADIO_SEC), activeDriver.id, dt);
+      const showGuide = guideOn && isDrivingThis && activeDriver.formationAt === undefined && activeDriver.pitState === 'track' && underWay && !sim.isRemoteControlled;
       sceneManager.showGuide = showGuide;
       turnHint.update(activeDriver, showGuide);
+      if (!sim.paused) tyreCall.update(sim.onlineSpectating || sim.isRemoteControlled ? null : activeDriver, dt);
       const reversing = physicsLive && sim.car.reverse;
       if (gearBadge) {
         gearBadge.textContent = reversing ? 'R' : `G${activeGear}`;
@@ -363,7 +390,7 @@ sceneManager = new SceneManager(
         gearCircleVal.textContent = reversing ? 'R' : String(activeGear);
       }
     }
-    audio.updateRain(sim.waterPct > 20 && sim.speedMultiplier > 0);
+    audio.updateRain(sim.waterPct > 20 && !sim.paused);
   }
 );
 
@@ -473,7 +500,7 @@ const onlineLobby = new OnlineLobby(onlineLobbyOverlay, inviteToast, mp, {
     changeCircuit(circuitId, true);
     applyTimeOfDay(roomTime);
     sim.setWeather(weather);
-    sim.startIntroCountdown(10, true);
+    sim.startIntroCountdown(10, true, PRACTICE_LAPS);
     // Jumlah lap mengikuti pilihan host room
     sim.setTotalLaps(totalLaps);
     prepareCar();
@@ -596,9 +623,9 @@ document.getElementById('homeBtn')!.addEventListener('click', () => {
   startMenuOverlay?.classList.remove('hidden');
 });
 
-/** Single player selalu diawali lap formasi, dengan kamera kejar seperti balapan online. */
+/** Single player selalu diawali lap latihan dan lap formasi, dengan kamera kejar seperti balapan online. */
 function startSingleRace(): void {
-  sim.startIntroCountdown(10, true);
+  sim.startIntroCountdown(10, true, PRACTICE_LAPS);
   prepareCar();
   setCameraByPreset('chase');
 }
@@ -634,7 +661,6 @@ menuStartBtn.addEventListener('click', () => {
   applyMenuCircuit();
   garage.setWeather(menuWeatherSelect.value as Weather);
   sim.setWeather(menuWeatherSelect.value as Weather);
-  rainBtn.classList.toggle('rain-on', sim.rainActive);
   startMenuOverlay?.classList.add('hidden');
   menuStartBtn.blur();
   startSingleRace();
@@ -745,8 +771,7 @@ function blockedOnline(): boolean {
 
 rainBtn.addEventListener('click', () => {
   if (blockedOnline()) return;
-  const on = sim.toggleRain();
-  rainBtn.classList.toggle('rain-on', on);
+  sim.toggleRain();
   hud.render();
 });
 
@@ -924,6 +949,7 @@ window.addEventListener('keydown', (e) => {
   if (k === 'd' || e.key === 'ArrowRight') driveInput.kbRight = true;
   if (k === 'w' || e.key === 'ArrowUp') driveInput.kbGas = true;
   if (k === 's' || e.key === 'ArrowDown') driveInput.kbBrake = true;
+  if (k === 'y') tyreCall.accept();
   if (sim.gearboxMode === 'manual' && !e.repeat) {
     if (k === 'q') sim.shiftGear(-1);
     if (k === 'e') sim.shiftGear(1);

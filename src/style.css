@@ -22,11 +22,18 @@ html, body, #app {
 }
 #race-canvas:active { cursor: grabbing; }
 
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+}
+
 .top-bar {
   position: fixed;
-  top: 8px;
-  left: 8px;
-  right: 8px;
+  top: calc(8px + var(--sat));
+  left: calc(8px + var(--sal));
+  right: calc(8px + var(--sar));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -34,20 +41,22 @@ html, body, #app {
   pointer-events: none;
 }
 .top-bar > * { pointer-events: auto; }
-.bar-actions { display: flex; gap: 8px; margin-left: auto; }
+.bar-actions { display: flex; gap: 8px; margin-left: auto; min-width: 0; }
 /* Chip status balapan di kiri DRV; denyut 1x per detik, jauh di bawah ambang kedip yang berbahaya */
 .race-chip {
-  height: 36px;
+  height: 44px;
   align-self: center;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 80px;
   padding: 0 8px;
-  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 10px;
   background: #1d4ed8;
   color: #fff;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 900;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -57,9 +66,20 @@ html, body, #app {
 .race-chip.mustpit { background: #b91c1c; }
 .race-chip.pit { background: #fbbf24; color: #111827; }
 .race-chip.wait { background: #065f46; }
-.race-chip svg { width: 16px; height: 16px; }
+.race-chip.ok { background: #065f46; }
+.race-chip.race { background: #1e293b; animation: none; }
+.race-chip svg { width: 16px; height: 16px; flex-shrink: 0; }
+.chip-view { min-width: 0; overflow: hidden; }
+.chip-text { display: inline-block; vertical-align: top; }
+.chip-view.scroll .chip-text { animation: chipRun var(--run) linear infinite alternate; }
+@keyframes chipRun { 0%, 20% { transform: translateX(0); } 80%, 100% { transform: translateX(var(--shift)); } }
 @keyframes chipPulse { 50% { opacity: 0.6; } }
-@media (prefers-reduced-motion: reduce) { .race-chip { animation: none; } }
+/* Tanpa gerak: teks panjang dilipat dua baris, bukan dijalankan */
+@media (prefers-reduced-motion: reduce) {
+  .race-chip { animation: none; font-size: 11px; line-height: 1.15; }
+  .chip-text { white-space: normal; }
+  .chip-view.scroll .chip-text { animation: none; }
+}
 /* Layar sempit: selama chip tampil, nama sirkuit mengalah dan isi tombol ditumpuk */
 @media (max-width: 960px) {
   .top-bar:has(.race-chip:not(.hidden)) .race-circuit { display: none; }
@@ -104,7 +124,25 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .start-circuit small { font-size: 13px; font-weight: 600; color: #cbd5e1; }
 .brand-name { font-weight: 900; font-size: 18px; }
 .circuit-label { font-size: 12px; color: #94a3b8; padding-left: 6px; border-left: 1px solid rgba(148, 163, 184, 0.25); }
-.lap-pill { white-space: nowrap; font-size: 12px; font-weight: 700; color: #f8fafc; background: #1e293b; padding: 3px 8px; border-radius: 6px; font-variant-numeric: tabular-nums; }
+.lap-pill {
+  height: 44px;
+  padding: 0 10px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.25;
+  flex-shrink: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: rgba(11, 17, 32, 0.72);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.lap-pill small { font-size: 11px; font-weight: 600; color: #cbd5e1; }
 
 
 .lang-switch { display: inline-flex; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 8px; overflow: hidden; }
@@ -124,7 +162,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
   overscroll-behavior: contain;
   flex-direction: column;
   gap: 14px;
-  padding: 10px 14px 20px;
+  padding: calc(10px + var(--sat)) 14px calc(20px + var(--sab)) calc(14px + var(--sal));
   color: #e2e8f0;
   background: #0b1120;
   border: 0;
@@ -173,8 +211,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 
 .left-panel, .right-panel {
   position: fixed;
-  top: 64px;
-  bottom: 12px;
+  top: calc(64px + var(--sat));
+  bottom: calc(12px + var(--sab));
   background: rgba(11, 17, 32, 0.86);
   backdrop-filter: blur(8px);
   border: 1px solid rgba(148, 163, 184, 0.2);
@@ -186,12 +224,12 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
   z-index: 15;
   overflow: hidden;
 }
-.left-panel { left: 10px; width: 215px; }
-.right-panel { right: 10px; width: 270px; overflow-y: auto; }
+.left-panel { left: calc(10px + var(--sal)); width: 215px; }
+.right-panel { right: calc(10px + var(--sar)); width: 270px; overflow-y: auto; }
 /* Desktop dengan tombol sentuh menyala: panel berhenti di atas tombolnya */
 @media (pointer: fine) and (min-width: 901px) {
-  body.force-touch .left-panel { bottom: calc(20px + var(--left-controls)); }
-  body.force-touch .right-panel { bottom: calc(20px + var(--gas)); }
+  body.force-touch .left-panel { bottom: calc(20px + var(--sab) + var(--left-controls)); }
+  body.force-touch .right-panel { bottom: calc(20px + var(--sab) + var(--gas)); }
 }
 
 .panel-title { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; color: #10b981; }
@@ -254,7 +292,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 
 .bottom-dock {
   position: fixed;
-  bottom: 10px;
+  bottom: calc(10px + var(--sab));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -278,9 +316,9 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .touch-controls {
   display: none;
   position: fixed;
-  left: 10px;
-  right: 10px;
-  bottom: 10px;
+  left: calc(10px + var(--sal));
+  right: calc(10px + var(--sar));
+  bottom: calc(10px + var(--sab));
   justify-content: space-between;
   align-items: flex-end;
   pointer-events: none;
@@ -332,7 +370,7 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
 .rear-mirror.hidden { display: none; }
 .side-mirror-frame {
   position: fixed;
-  top: 66px;
+  top: calc(66px + var(--sat));
   width: 156px;
   height: 64px;
   background: transparent;
@@ -344,22 +382,22 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
 }
 /* Sudut kecil: gambar spion WebGL berbentuk persegi, sudut besar membuatnya keluar bingkai */
 .side-mirror-frame.left {
-  left: 16px;
+  left: calc(16px + var(--sal));
   border-radius: 4px;
 }
 .side-mirror-frame.right {
-  right: 16px;
+  right: calc(16px + var(--sar));
   border-radius: 4px;
 }
 @media (pointer: coarse), (max-width: 900px) {
   .side-mirror-frame {
-    top: 56px;
+    top: calc(56px + var(--sat));
     width: 118px;
     height: 48px;
     border-width: 2.5px;
   }
-  .side-mirror-frame.left { left: 10px; }
-  .side-mirror-frame.right { right: 10px; }
+  .side-mirror-frame.left { left: calc(10px + var(--sal)); }
+  .side-mirror-frame.right { right: calc(10px + var(--sar)); }
 }
 .mirror-track { display: none; }
 
@@ -371,7 +409,7 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
   z-index: 60;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: calc(20px + var(--sat)) calc(20px + var(--sar)) calc(20px + var(--sab)) calc(20px + var(--sal));
 }
 .rotate-card {
   background: #131c31;
@@ -386,6 +424,7 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
 }
 .rotate-icon { font-size: 32px; }
 .rotate-card p { font-size: 12.5px; color: #94a3b8; line-height: 1.45; }
+.rotate-card .hud-btn { min-height: 44px; font-size: 13px; }
 
 @media (pointer: coarse) and (orientation: portrait) {
   .rotate-overlay { display: flex; }
@@ -393,7 +432,7 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
 
 .start-overlay {
   position: fixed;
-  top: 72px;
+  top: calc(72px + var(--sat));
   left: 50%;
   transform: translateX(-50%);
   background: rgba(11, 17, 32, 0.92);
@@ -426,6 +465,7 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: calc(8px + var(--sat)) calc(8px + var(--sar)) calc(8px + var(--sab)) calc(8px + var(--sal));
   z-index: 40;
 }
 .finish-card {
@@ -433,7 +473,9 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
   border: 1px solid rgba(16, 185, 129, 0.45);
   border-radius: 16px;
   padding: 22px 28px;
-  min-width: 300px;
+  min-width: min(300px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -441,12 +483,13 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
 }
 .finish-flag { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; color: #10b981; }
 .podium-list { display: flex; flex-direction: column; gap: 6px; font-size: 13px; text-align: left; }
-.podium-row { display: flex; justify-content: space-between; background: #0f172a; padding: 6px 10px; border-radius: 8px; }
+.podium-row { display: flex; justify-content: space-between; gap: 12px; background: #0f172a; padding: 6px 10px; border-radius: 8px; }
+.finish-card .hud-btn { min-height: 44px; font-size: 14px; }
 
 @media (pointer: coarse), (max-width: 900px) {
   .touch-controls {
     display: flex;
-    bottom: 8px;
+    bottom: calc(8px + var(--sab));
   }
   .left-panel, .right-panel {
     width: 230px;
@@ -458,7 +501,7 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
     background: rgba(11, 17, 32, 0.96);
   }
   .bottom-dock {
-    bottom: 12px;
+    bottom: calc(12px + var(--sab));
     max-width: calc(100vw - 340px);
   }
   .radio-banner { display: none; }
@@ -473,13 +516,13 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: calc(16px + var(--sat)) calc(16px + var(--sar)) calc(16px + var(--sab)) calc(16px + var(--sal));
   z-index: 55;
 }
 .lobby-overlay.hidden, .invite-toast.hidden { display: none; }
 .lobby-card {
   width: min(920px, 100%);
-  max-height: 94dvh;
+  max-height: 100%;
   overflow-y: auto;
   background: #0f172a;
   border: 1px solid rgba(56, 189, 248, 0.35);
@@ -593,7 +636,7 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
 }
 .invite-toast {
   position: fixed;
-  top: 66px;
+  top: calc(66px + var(--sat));
   left: 50%;
   transform: translateX(-50%);
   background: #0f172a;
@@ -622,13 +665,13 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: calc(16px + var(--sat)) calc(16px + var(--sar)) calc(16px + var(--sab)) calc(16px + var(--sal));
   z-index: 70;
 }
 .start-menu-overlay.hidden { display: none; }
 .start-menu-card {
   width: min(560px, 100%);
-  max-height: 94dvh;
+  max-height: 100%;
   overflow-y: auto;
   background: rgba(15, 23, 42, 0.95);
   border: 1px solid rgba(56, 189, 248, 0.35);
@@ -639,7 +682,7 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
   gap: 12px;
 }
 /* Lengket di atas kartu: Kembali & Mulai balapan tetap terlihat saat garasi digulir */
-.start-menu-head { display: flex; align-items: center; gap: 10px; position: sticky; top: -16px; z-index: 1; margin: -16px -20px 0; padding: 12px 20px 8px; background: #0f172a; }
+.start-menu-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; position: sticky; top: -16px; z-index: 1; margin: -16px -20px 0; padding: 12px 20px 8px; background: #0f172a; }
 .start-menu-head .lang-switch { margin-left: auto; }
 .menu-step-btn { min-height: 44px; padding: 0 16px; flex-shrink: 0; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.4); background: #1e293b; color: #f8fafc; font-size: 14px; font-weight: 800; cursor: pointer; }
 .menu-step-btn.primary { background: #10b981; border-color: #6ee7b7; color: #051b11; }
@@ -648,6 +691,10 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
 .start-menu-head .lang-opt { min-height: 44px; min-width: 44px; }
 .start-menu-title { font-size: 30px; font-weight: 900; font-style: italic; }
 .start-menu-card.garage-step { width: min(960px, 100%); }
+/* Kartu sempit: Mulai balapan turun ke barisnya sendiri, selebar kartu */
+@media (max-width: 560px) {
+  .start-menu-head .menu-step-btn.primary { flex: 1 0 100%; }
+}
 .menu-circuit-row { display: flex; align-items: center; gap: 8px; }
 .menu-circuit-row .flag svg { width: 48px; height: 32px; }
 .start-menu-circuit {
@@ -724,8 +771,8 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
 /* Live 2D Track Minimap & Player Flag Ranking */
 .live-track-widget {
   position: fixed;
-  bottom: 72px;
-  left: 262px;
+  bottom: calc(72px + var(--sab));
+  left: calc(262px + var(--sal));
   width: 192px;
   background: rgba(11, 17, 32, 0.24);
   border: 1px solid rgba(148, 163, 184, 0.22);
@@ -769,9 +816,9 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
 }
 @media (pointer: coarse), (max-width: 900px) {
   .live-track-widget {
-    top: 112px;
+    top: calc(112px + var(--sat));
     bottom: auto;
-    left: 10px;
+    left: calc(10px + var(--sal));
     width: 148px;
     padding: 6px;
   }
@@ -780,8 +827,8 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
 /* Circular Right-Side Gauges (Speed + Gear + Integrity, Zero Text) */
 .right-gauges-hud {
   position: fixed;
-  top: 72px;
-  right: 292px;
+  top: calc(72px + var(--sat));
+  right: calc(292px + var(--sar));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -856,11 +903,82 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
   color: #ecfdf5;
 }
 
+/* Peta kerusakan: siluet transparan, hanya komponen rusak yang menonjol */
+.damage-map {
+  position: fixed;
+  top: calc(300px + var(--sat));
+  right: calc(292px + var(--sar));
+  width: 56px;
+  z-index: 22;
+  pointer-events: none;
+}
+.damage-map svg { display: block; width: 100%; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)); }
+.damage-map g { fill: #22c55e; stroke: #bbf7d0; stroke-width: 1; fill-opacity: 0.32; stroke-opacity: 0.6; }
+.damage-map .arm { fill: none; stroke-width: 2; }
+.damage-map g.light { fill: #facc15; stroke: #fef08a; fill-opacity: 0.6; stroke-opacity: 0.9; }
+.damage-map g.worn { fill: #f97316; stroke: #fed7aa; fill-opacity: 0.75; stroke-opacity: 1; }
+.damage-map g.broken { fill: #ef4444; stroke: #fff; stroke-width: 2; fill-opacity: 0.9; stroke-opacity: 1; }
+
+/* Rekomendasi dan pilihan ban: di bawah mobil, di antara tombol setir dan rem, supaya jalan di depan tetap terlihat */
+.tyre-call {
+  position: fixed;
+  bottom: calc(8px + var(--sab));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 16px);
+  padding: 5px 6px 5px 10px;
+  border-radius: 12px;
+  background: rgba(11, 17, 32, 0.82);
+  color: #f8fafc;
+  z-index: 26;
+}
+.tyre-call .tyre-dot { width: 26px; height: 26px; font-size: 13px; border-width: 3px; flex-shrink: 0; background: #05080f; }
+.tyre-why { display: flex; flex-direction: column; font-size: 11px; line-height: 1.25; color: #cbd5e1; white-space: nowrap; }
+.tyre-why strong { font-size: 13px; color: #f8fafc; }
+.tyre-call button {
+  min-width: 48px;
+  height: 44px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: #1e293b;
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.tyre-call .tyre-yes { background: #10b981; border-color: #6ee7b7; color: #051b11; }
+.tyre-count { display: inline-block; min-width: 1ch; font-variant-numeric: tabular-nums; }
+.tyre-call:has(.tyre-options) { flex-direction: column; gap: 5px; padding: 6px 8px; }
+.tyre-title { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 10px; font-size: 13px; text-align: center; }
+.tyre-title span { color: #fdba74; font-size: 12px; font-weight: 700; }
+.tyre-options { display: flex; gap: 6px; }
+.tyre-call .tyre-options button { width: 66px; height: 50px; padding: 0; border-width: 2px; background: #05080f; }
+.tyre-call .tyre-s { border-color: #ef4444; color: #fca5a5; }
+.tyre-call .tyre-m { border-color: #eab308; color: #fde047; }
+.tyre-call .tyre-h { border-color: #f8fafc; color: #f8fafc; }
+.tyre-call .tyre-i { border-color: #22c55e; color: #86efac; }
+.tyre-call .tyre-w { border-color: #3b82f6; color: #93c5fd; }
+.tyre-options b { display: block; font-size: 16px; line-height: 1.2; }
+.tyre-options small { display: block; font-size: 10px; font-weight: 600; color: #e2e8f0; }
+.tyre-call .tyre-options button[aria-pressed='true'] { background: #24324d; box-shadow: 0 0 0 2px #f8fafc; }
+.tyre-call button:disabled { opacity: 0.35; cursor: not-allowed; }
+/* Layar sempit: tawaran muat di antara tombol setir dan rem; tanpa dijawab pun hilang dalam 5 detik */
+@media (max-width: 760px) {
+  .tyre-call > .tyre-dot, .tyre-call > button[data-tyre=''] { display: none; }
+  .tyre-call { left: calc(50% - 8px); }
+}
+
 /* Petunjuk tikungan: tengah atas, tepat di atas garis pandang ke jalan */
 .turn-hint {
   --advice: #22e07a;
   position: fixed;
-  top: 66px;
+  top: calc(66px + var(--sat));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -902,8 +1020,8 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
 @media (pointer: coarse), (max-width: 900px) {
   /* Berjajar: tegak lurus akan tertutup tombol gas */
   .right-gauges-hud {
-    top: 112px;
-    right: 10px;
+    top: calc(112px + var(--sat));
+    right: calc(10px + var(--sar));
     flex-direction: row;
     gap: 8px;
   }
@@ -912,6 +1030,7 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
     height: 50px;
   }
   .assist-stack { top: 2px; }
+  .damage-map { top: calc(270px + var(--sat)); left: calc(166px + var(--sal)); right: auto; width: 48px; }
   .speed-circle { font-size: 12.5px; }
   .gear-circle { font-size: 20px; }
   .integrity-circle { font-size: 11px; }
@@ -939,18 +1058,20 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
 .garage-teams, .garage-tyres { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; position: relative; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #475569 transparent; }
 .garage-teams { grid-column: 1 / -1; max-height: 230px; }
 .garage-tyres { max-height: 180px; }
-.garage .garage-teams button, .garage .garage-tyres button { display: flex; align-items: center; gap: 10px; min-height: 48px; text-align: left; white-space: nowrap; }
-.garage-teams small, .garage-tyres small { margin-left: auto; }
+.garage .garage-teams button, .garage .garage-tyres button { display: flex; align-items: center; gap: 10px; min-height: 48px; text-align: left; }
+/* Nama tim di atas, level & laju puncak di bawahnya: nama panjang tidak terpotong */
+.garage .garage-teams button { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; }
+.garage-tyres small { margin-left: auto; }
 .garage .garage-teams button { padding: 5px 12px 5px 20px; position: relative; overflow: hidden; }
 .garage-teams button::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 8px; background: linear-gradient(var(--team) 70%, var(--accent) 0); }
-.garage-teams strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
+.garage-teams strong { font-size: 14px; }
 .garage-car { display: flex; align-items: center; justify-content: center; }
 .garage-car svg { width: 100%; max-height: 84px; }
 .garage-drivers { display: grid; gap: 6px; }
 .garage-drivers button { padding: 4px 10px; text-align: left; }
 .garage-drivers b { color: #7dd3fc; }
-.garage-name { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #cbd5e1; }
-.garage-name input { flex: 1; min-width: 0; min-height: 44px; background: #1e293b; color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 8px; padding: 6px 12px; font-size: 14px; }
+.garage-name { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 700; color: #cbd5e1; }
+.garage-name input { width: 100%; min-width: 0; min-height: 44px; background: #1e293b; color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 8px; padding: 6px 12px; font-size: 14px; }
 .garage-setup { grid-column: 1 / -1; display: grid; gap: 8px; }
 .garage .garage-tyres button { padding: 5px 12px; }
 .garage-tyres i {
@@ -1013,18 +1134,19 @@ body.manual-gears { --left-controls: calc(var(--steer) + 10px + var(--shift)); }
 
 /* HP landscape: peta tepat di bawah baris atas dan berhenti di atas tombol setir dan gigi, indikator berhenti di atas tombol gas */
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 480px) {
-  .live-track-widget { top: 58px; max-height: calc(100dvh - 58px - 8px - var(--left-controls) - 8px); overflow: hidden; }
+  .live-track-widget { top: calc(58px + var(--sat)); max-height: calc(100dvh - 58px - 8px - var(--left-controls) - 8px - var(--sat) - var(--sab)); overflow: hidden; }
   .live-rank-header { flex: none; }
   .room-rank-list { flex: none; max-height: 40px; overflow: hidden; }
   #trackMinimapCanvas { flex: 0 1 auto; min-height: 0; object-fit: contain; }
-  .right-gauges-hud { top: min(112px, calc(100dvh - 8px - var(--gas) - 56px)); }
-  .side-mirror-frame.left { left: 166px; width: 100px; }
+  .damage-map { top: calc(112px + var(--sat)); width: 44px; }
+  .right-gauges-hud { top: min(calc(112px + var(--sat)), calc(100dvh - 8px - var(--sab) - var(--gas) - 56px)); }
+  .side-mirror-frame.left { left: calc(166px + var(--sal)); width: 100px; }
 }
 /* Gigi manual di layar sangat pendek: posisi di kiri, peta di kanannya, supaya peta tetap terbaca */
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 370px) {
   body.manual-gears { --shift: 48px; }
-  body.manual-gears .live-track-widget { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 3px 8px; width: 224px; height: calc(100dvh - 58px - 8px - var(--left-controls) - 8px); padding: 4px 8px; }
+  body.manual-gears .live-track-widget { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 3px 8px; width: 224px; height: calc(100dvh - 58px - 8px - var(--left-controls) - 8px - var(--sat) - var(--sab)); padding: 4px 8px; }
   body.manual-gears .room-rank-list { align-content: start; align-items: start; }
   body.manual-gears #trackMinimapCanvas { grid-area: 1 / 2 / 3 / 3; width: 100%; height: 100%; }
-  body.manual-gears .side-mirror-frame.left { left: 242px; }
+  body.manual-gears .side-mirror-frame.left, body.manual-gears .damage-map { left: calc(242px + var(--sal)); }
 }
