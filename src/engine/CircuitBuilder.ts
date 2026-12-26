@@ -5,7 +5,7 @@ import { CIRCUITS, CircuitBounds, CircuitId } from './circuits';
 import { Disposables } from './geometry';
 import { buildNightLights, NightRig } from './NightLights';
 import { PitLayout } from './PitBays';
-import { buildBarriers, buildMonaco, buildMountains, buildStands, buildTrees, buildTyreWalls } from './Scenery';
+import { buildBarriers, buildMonaco, buildMountains, buildScatter, buildStands, buildTrees, buildTyreWalls } from './Scenery';
 import { buildBuildings, buildTrackBridges } from './TracksideBuildings';
 import { barrierSegments, buildSite, buildTrackCurves, FINISH_T, planRunoff, planStands } from './trackLayout';
 import { buildTunnel } from './Tunnel';
@@ -31,6 +31,8 @@ export interface BuiltCircuit {
   asphaltMat: THREE.MeshLambertMaterial;
   /** Lampu sorot & efek balapan malam. */
   night: NightRig;
+  /** Rumpun rumput & batu di tepi trek; disembunyikan di Ultra-Light. */
+  scatter: THREE.InstancedMesh[];
   /** Bit RUNOFF_* per sampel lap (kerikil & dinding ban) untuk simulasi. */
   runoff: Uint8Array;
   bounds: CircuitBounds;
@@ -84,6 +86,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number, tyreRows: 
   buildTunnel(group, data, trackCurve, disposables);
   if (data.harborWater) buildMonaco(group, data, site, stands, disposables);
   else if (!data.desert) buildTrees(group, site, stands, treeCount * (data.alpine ? 5 : 3), disposables);
+  const scatter = buildScatter(group, data, site, runoff, disposables);
   buildMountains(group, data, bounds, disposables);
 
   // Sebelum mobil: hanya material lingkungan yang ikut peta cahaya malam
@@ -100,7 +103,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number, tyreRows: 
     const tyreColor = TYRE_COLORS[tyreKeys[i % 3]];
     const carMesh = createF1Car(liveryFor(i, team.color, team.roofColor), i + 1, tyreColor, disposables);
     wheelMats.push(carMesh.userData.tyreMat as THREE.MeshLambertMaterial);
-    carMesh.traverse((o) => (o.castShadow = (o as THREE.Mesh).isMesh === true));
+    carMesh.traverse((o) => (o.castShadow = (o as THREE.Mesh).isMesh === true && o !== carMesh.userData.fine));
     group.add(carMesh);
 
     cars.push({
@@ -122,5 +125,5 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number, tyreRows: 
     if (mat) mat.color.setHex(tyreColor);
   };
 
-  return { group, trackCurve, pitCurve, pitLayout, cars, safetyCar, asphaltMat, night, runoff: runoff.bits, bounds, setCarTyreColor, disposables };
+  return { group, trackCurve, pitCurve, pitLayout, cars, safetyCar, asphaltMat, night, scatter, runoff: runoff.bits, bounds, setCarTyreColor, disposables };
 }

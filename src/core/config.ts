@@ -23,7 +23,11 @@ export function parseTimeOfDay(raw: unknown): TimeOfDay {
 export interface QualityConfig {
   maxPixelRatio: number;
   antialias: boolean;
-  shadows: boolean;
+  /** Tingkat bayangan (0 = tanpa bayangan). */
+  cascades: number;
+  /** Pantulan dunia di bodi mobil dan air: ukuran sisi kubus (px, 0 = mati) dan jarak antar sisi, dihitung dari bingkai tanpa bayangan jauh. */
+  reflectionPx: number;
+  reflectionEvery: number;
   treeCount: number;
   /** Baris dinding ban. */
   tyreRows: number;
@@ -33,21 +37,27 @@ export const QUALITY_PRESETS: Record<QualityPreset, QualityConfig> = {
   'ultra-light': {
     maxPixelRatio: 1.0,
     antialias: false,
-    shadows: false,
+    cascades: 0,
+    reflectionPx: 0,
+    reflectionEvery: 1,
     treeCount: 80,
     tyreRows: 1,
   },
   balanced: {
     maxPixelRatio: 1.5,
     antialias: true,
-    shadows: false,
+    cascades: 2,
+    reflectionPx: 64,
+    reflectionEvery: 2,
     treeCount: 160,
     tyreRows: 2,
   },
   high: {
     maxPixelRatio: 2.0,
     antialias: true,
-    shadows: true,
+    cascades: 3,
+    reflectionPx: 128,
+    reflectionEvery: 1,
     treeCount: 240,
     tyreRows: 2,
   },

@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#0b1120" />
   <link rel="manifest" href="/manifest.json" />
@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
       </button>
       <span class="race-circuit" id="raceCircuit"></span>
-      <span class="lap-pill" id="lapBadge">LAP 1 / 5</span>
+      <div class="lap-pill"><span id="lapBadge">LAP 1 / 5</span><small id="fpsBadge">-- FPS</small></div>
       <div class="bar-actions" role="group" aria-label="Kendali balapan">
         <div id="raceChip" class="race-chip hidden" role="status"></div>
         <button class="bar-btn" id="touchDriverBtn" aria-label="Ganti Pembalap">DRV <small id="touchDriverCode">#10</small></button>
@@ -115,7 +115,6 @@
         <div class="drawer-row">
           <button class="icon-btn" id="saveBtn" title="Simpan progres ke browser">Save</button>
           <button class="icon-btn" id="loadBtn" title="Muat progres tersimpan">Load</button>
-          <span class="stat-pill" id="fpsBadge">-- FPS</span>
           <span class="stat-pill" id="drawCallBadge">-- DC</span>
         </div>
       </section>
@@ -192,6 +191,9 @@
       </div>
       <div id="integrityCircle" class="circle-gauge integrity-circle" style="--pct:100;--ring:#10b981"><span id="integrityCircleVal">100%</span></div>
     </div>
+
+    <div id="damageMap" class="damage-map" role="img"></div>
+    <div id="tyreCall" class="tyre-call hidden" role="status"></div>
 
     <div id="liveTrackWidget" class="live-track-widget">
       <div class="live-rank-header" id="liveRankHeader">P19 / 20 · PLR</div>

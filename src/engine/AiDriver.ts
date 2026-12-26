@@ -2,6 +2,7 @@
  * Logika murni mobil AI: profil kecepatan, racing line, lalu lintas (menyalip / mengikuti), dan gaya pembalap.
  * Jarak "trek" = skala kecepatan (effectiveTrackLength); jarak "tabrakan" = circuitLengthMeters.
  */
+import type { TeamDef } from '../core/teams';
 import { G } from './CarPhysics';
 
 /** Grip mekanis (g) tanpa downforce, dan v² (m²/s²) per 1 g downforce; disetel agar waktu lap AI tetap ±2% dari model lama. */
@@ -166,6 +167,14 @@ function hash01(a: number, b: number): number {
 
 /** Kemampuan tetap per pembalap + sedikit naik turun per lap. */
 /** `rank` = urutan level tim (0 = terbaik .. 19): tim kuat lebih cepat, tapi pembalapnya tetap bervariasi. */
+/** AI tim terlemah menahan diri sekian km/h di bawah laju puncak mobilnya; tim berlevel 100 memakai semuanya. */
+const AI_HOLD_BACK_KMH = 25;
+/** Tambahan grip tikungan AI tim berlevel 100; kuadrat level supaya hanya tim papan atas yang benar-benar sulit dikejar. */
+const AI_TOP_TEAM_CORNER = 0.05;
+
+export const aiTopKmh = (team: TeamDef): number => team.topSpeedKmh - AI_HOLD_BACK_KMH * (1 - team.level / 100);
+export const aiCornerBonus = (team: TeamDef): number => AI_TOP_TEAM_CORNER * (team.level / 100) ** 2;
+
 export function driverForm(id: number, lap: number, out: DriverForm, rank = (id * 7) % 20): DriverForm {
   // 7 dan 13 koprima dengan 20: 20 pembalap tersebar rata
   const skill = TEAM_SKILL_SHARE * (1 - rank / 19) + (1 - TEAM_SKILL_SHARE) * (((id * 7) % 20) / 19);

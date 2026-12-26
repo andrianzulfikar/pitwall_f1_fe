@@ -3,7 +3,7 @@ import { LobbyInvite, LobbyRoomInfo, LobbyUser, MultiplayerService } from '../..
 import { t } from '../../core/i18n';
 import { DEFAULT_TOTAL_LAPS, F1_TEAMS, LAP_OPTIONS, parseTimeOfDay, shuffleNames, TimeOfDay } from '../../core/config';
 import { CIRCUIT_IDS, CIRCUIT_INFO, circuitOptionsHtml, flagHtml, parseCircuitId } from '../../core/circuitInfo';
-import { Weather, WEATHERS } from '../../engine/RaceSimulation';
+import { PRACTICE_LAPS, Weather, WEATHERS } from '../../engine/RaceSimulation';
 import { Garage, teamIndexOf } from '../garage/Garage';
 
 export interface HttpRace {
@@ -112,6 +112,8 @@ export class OnlineLobby {
   /** Pilihan di garasi berubah: kabari pemain lain di room. */
   public onGarageChange(): void {
     this.mp.updateProfile({ name: this.cb.garage.playerName, driverId: this.cb.garage.driverId });
+    // Nama host di daftar room hanya diperbarui lewat data room
+    this.pushRoomSettings();
     if (this.isOpen()) this.patchDynamicSections();
   }
 
@@ -691,7 +693,7 @@ export class OnlineLobby {
         ? ''
         : `<div class="lobby-room-head"><span>Room <strong class="invite-code">${this.escapeHtml(this.activeRoomCode)}</strong></span><button id="lobbyCopyLinkBtn">${t('Salin link undangan')}</button>${canStart ? `<button id="lobbyStartRaceBtn">${t('Mulai Balapan')}</button>` : ''}${http ? readyBtn : ''}</div>
           ${http ? `<ul class="lobby-players">${this.playerRow(this.cb.garage.playerName, this.cb.garage.driverId, this.mp.ready, true)}${this.roomPlayers().map((u) => this.playerRow(u.name, u.driverId ?? 1, u.ready === true, false)).join('')}</ul>` : ''}
-          ${http ? `<p>${t('Balapan mulai sendiri setelah semua pemain siap, diawali satu lap formasi.')}</p>` : ''}`;
+          ${http ? `<p>${t('Balapan mulai sendiri setelah semua pemain siap, diawali {n} lap latihan dan satu lap formasi.', { n: PRACTICE_LAPS })}</p>` : ''}`;
       // Ditulis hanya saat berubah: polling tidak boleh mengganti tombol yang sedang ditekan
       if (this.shownRoomHtml !== nextHtml) {
         this.shownRoomHtml = nextHtml;

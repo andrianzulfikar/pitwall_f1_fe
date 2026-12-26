@@ -2,17 +2,25 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CircuitBounds, CircuitConfig } from './circuits';
 import { addMesh, canvasTexture, Disposables, Point, Quads, UvRect } from './geometry';
+import { FENCE_MIN_ELEVATION_M } from './RaceSimulation';
 import {
   barrierPoint,
+  BARRIER_OFFSET_M,
   BarrierSegment,
   GROUND_Y,
+  isClear,
+  Runoff,
   scatterSpots,
   seededRandom,
   Site,
+  Spot,
   STAND_DEPTH_M,
   StandPlan,
 } from './trackLayout';
 
+/** Rumput dan batu: jarak (m) dari tepi aspal, setelah kerb sampai sebelum pagar. */
+const SCATTER_FROM_M = 2.2;
+const SCATTER_TO_M = BARRIER_OFFSET_M - 0.6;
 const BOARD_HEIGHT_M = 1.15;
 const FENCE_TOP_M = 4.6;
 const POST_SPACING_M = 8;
@@ -229,11 +237,15 @@ export function buildBarriers(
       posts.push([a.x + a.rx * off * side, a.y, a.z + a.rz * off * side]);
     }
   }
-  for (const banner of banners) boards.rect(...banner.corners, sponsorRect(banner.sponsor % SPONSORS.length));
+  const overhead = new Quads();
+  for (const banner of banners) overhead.rect(...banner.corners, sponsorRect(banner.sponsor % SPONSORS.length));
 
   const map = sponsorTexture();
   disposables.push(map);
-  addMesh(group, boards.build(), new THREE.MeshLambertMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.18 }), disposables).castShadow = true;
+  const boardMat = new THREE.MeshLambertMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.18 });
+  addMesh(group, boards.build(), boardMat, disposables).castShadow = true;
+  // Tanpa bayangan: di aspal bentuknya garis hitam yang menyapu layar
+  addMesh(group, overhead.build(), boardMat, disposables);
 
   const link = canvasTexture(
     64,
@@ -374,6 +386,7 @@ export function buildTrees(
   const spots = near.concat(far);
   const geo = conifer();
   const mat = new THREE.MeshLambertMaterial({ flatShading: true });
+  mat.userData.surface = 'leaf';
   const trees = new THREE.InstancedMesh(geo, mat, spots.length);
   const rand = seededRandom(23);
   const dummy = new THREE.Object3D();
@@ -386,6 +399,7 @@ export function buildTrees(
     trees.setMatrixAt(i, dummy.matrix);
     trees.setColorAt(i, color.setHex(TREE_GREENS[Math.floor(rand() * TREE_GREENS.length)]));
   });
+  trees.castShadow = true;
   group.add(trees);
   disposables.push(geo, mat, trees);
 }
@@ -476,7 +490,9 @@ export function buildMonaco(
     const waterGeo = new THREE.ShapeGeometry(new THREE.Shape(water.map(([x, z]) => new THREE.Vector2(x, -z))));
     waterGeo.rotateX(-Math.PI / 2);
     // Sedikit di atas tanah supaya terlihat
-    addMesh(group, waterGeo, new THREE.MeshLambertMaterial({ color: 0x1493c9 }), disposables).position.y = GROUND_Y + 0.15;
+    const waterMat = new THREE.MeshLambertMaterial({ color: 0x1493c9 });
+    waterMat.userData.surface = 'water';
+    addMesh(group, waterGeo, waterMat, disposables).position.y = GROUND_Y + 0.15;
   }
 
   const facade = canvasTexture(
@@ -542,4 +558,75 @@ export function buildMonaco(
     group.add(mesh);
     disposables.push(geo, mesh);
   });
+}
+
+const TUFT_COUNT = 2600;
+const STONE_COUNT = 700;
+
+/** Titik rumput dan batu di sela kerb dan pagar: di luar kerikil, ruas trek lain, jalan pit, dan jembatan. */
+export function planScatter(site: Site, runoff: Pick<Runoff, 'gravel'>, count: number, seed: number): Spot[] {
+  const rand = seededRandom(seed);
+  const n = site.samples.length;
+  const out: Spot[] = [];
+  for (let tries = 0; out.length < count && tries < count * 4; tries++) {
+    const i = Math.floor(rand() * n);
+    const p = site.samples[i];
+    const s = rand() < 0.5 ? 0 : 1;
+    const gravel = runoff.gravel[s];
+    if (gravel[i] > 0 || gravel[(i + 1) % n] > 0 || gravel[(i + n - 1) % n] > 0) continue;
+    const gap = SCATTER_FROM_M + rand() * (SCATTER_TO_M - SCATTER_FROM_M);
+    const off = (site.halfWidth + gap) * (s === 0 ? -1 : 1);
+    const along = (rand() - 0.5) * 2;
+    const x = p.x + p.rx * off + p.tx * along;
+    const z = p.z + p.rz * off + p.tz * along;
+    if (p.h >= FENCE_MIN_ELEVATION_M || !isClear(site, x, z, SCATTER_FROM_M - 0.4, 3)) continue;
+    out.push({ x, y: p.y - 0.05, z });
+  }
+  return out;
+}
+
+/** Rumpun rumput dan batu kecil di tepi trek (dua draw call). Sirkuit jalan raya tidak punya rumput. */
+export function buildScatter(group: THREE.Group, data: CircuitConfig, site: Site, runoff: Runoff, disposables: Disposables): THREE.InstancedMesh[] {
+  if (data.harborWater) return [];
+  const blades: number[] = [];
+  for (let i = 0; i < 7; i++) {
+    const a = i * 2.4;
+    const [dx, dz, r, h] = [Math.cos(a), Math.sin(a), 0.05 + (i % 3) * 0.07, 0.22 + ((i * 5) % 4) * 0.06];
+    const [bx, bz] = [dx * r, dz * r];
+    const left = [bx - dz * 0.035, 0, bz + dx * 0.035];
+    const right = [bx + dz * 0.035, 0, bz - dx * 0.035];
+    const tip = [bx + dx * 0.12, h, bz + dz * 0.12];
+    // Dua sisi dibuat sendiri: DoubleSide membalik normal sehingga sisi belakang helai menjadi hitam
+    blades.push(...left, ...right, ...tip, ...right, ...left, ...tip);
+  }
+  const tuft = new THREE.BufferGeometry();
+  tuft.setAttribute('position', new THREE.Float32BufferAttribute(blades, 3));
+  // Normal ke atas: rumpun menerima cahaya yang sama dengan tanahnya
+  tuft.setAttribute('normal', new THREE.Float32BufferAttribute(blades.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  const place = (geo: THREE.BufferGeometry, mat: THREE.Material, spots: Spot[], colors: number[], size: [number, number], seed: number) => {
+    const mesh = new THREE.InstancedMesh(geo, mat, spots.length);
+    const rand = seededRandom(seed);
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    spots.forEach((s, i) => {
+      dummy.position.set(s.x, s.y, s.z);
+      dummy.rotation.y = rand() * Math.PI * 2;
+      dummy.scale.setScalar(size[0] + rand() * (size[1] - size[0]));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      mesh.setColorAt(i, color.setHex(colors[Math.floor(rand() * colors.length)]));
+    });
+    group.add(mesh);
+    disposables.push(geo, mat, mesh);
+    return mesh;
+  };
+  const out = [place(new THREE.IcosahedronGeometry(0.1, 0), new THREE.MeshLambertMaterial({ flatShading: true }), planScatter(site, runoff, STONE_COUNT, 61), [0x8d8577, 0xa79d8b, 0x6f6a61], [0.5, 1.6], 62)];
+  if (data.desert) {
+    tuft.dispose();
+    return out;
+  }
+  const leaf = new THREE.MeshLambertMaterial();
+  leaf.userData.surface = 'leaf';
+  out.push(place(tuft, leaf, planScatter(site, runoff, TUFT_COUNT, 63), [0x4f9a3f, 0x6bb04a, 0x86b850, 0x3d8338], [0.8, 1.7], 64));
+  return out;
 }

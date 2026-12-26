@@ -95,6 +95,8 @@ export function createSky() {
     clouds: { value: cloudTexture() },
     glow: { value: new THREE.Color() },
     stars: { value: 0 },
+    sunDir: { value: new THREE.Vector3(0, 1, 0) },
+    sunDisc: { value: new THREE.Color() },
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -116,6 +118,8 @@ export function createSky() {
       uniform sampler2D clouds;
       uniform vec3 glow;
       uniform float stars;
+      uniform vec3 sunDir;
+      uniform vec3 sunDisc;
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
@@ -125,6 +129,8 @@ export function createSky() {
         c *= smoothstep(0.02, 0.12, up) * (1.0 - smoothstep(0.4, 0.58, up));
         col = mix(col, cloud, clamp(c * cloudAmount * 1.3, 0.0, 1.0));
         col += glow * pow(1.0 - min(up, 1.0), 9.0);
+        float toSun = max(dot(d, sunDir), 0.0);
+        col += sunDisc * (smoothstep(0.9992, 0.9997, toSun) * 6.0 * (1.0 - c * 0.8) + pow(toSun, 220.0) * 0.7 + pow(toSun, 14.0) * 0.16);
         if (stars > 0.0) {
           vec3 cell = floor(d * 300.0);
           float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
@@ -150,6 +156,9 @@ export function createSky() {
       uniforms.cloudAmount.value = a.cloudAmount;
       uniforms.glow.value.setHex(a.glow ?? 0);
       uniforms.stars.value = a.stars ?? 0;
+      uniforms.sunDir.value.set(...a.sunDir).normalize();
+      // Malam dan mendung: matahari tidak terlihat
+      uniforms.sunDisc.value.setHex(a.stars === undefined ? a.sun : 0);
     },
     dispose(): void {
       geometry.dispose();
