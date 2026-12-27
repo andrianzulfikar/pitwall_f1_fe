@@ -2,20 +2,24 @@ import * as THREE from 'three';
 import { CircuitConfig } from './circuits';
 
 /**
- * Tata letak pit: jalan pit lurus + satu teluk (bay) per tim di kanan jalan, di depan gedung tim itu.
- * Mobil melipir dari jalan pit ke teluk timnya, diservis di sana, lalu kembali ke jalan pit.
+ * Tata letak pit: jalan pit lurus + satu teluk (bay) per pembalap, jadi tidak ada yang mengantre. Pembalap utama di
+ * kanan jalan, di depan gedung timnya; rekannya tepat di seberang, di sisi pit wall.
+ * Mobil melipir dari jalan pit ke teluknya, diservis di sana, lalu kembali ke jalan pit.
  */
 
 /** Jarak antar gedung tim di sepanjang jalan pit (m). */
 export const PIT_BAY_SPACING_M = 20;
-/** Jarak tepi jalan pit ke tengah teluk (m): cukup untuk kru di sisi jalan tanpa menginjak jalan pit. */
-const BAY_CLEARANCE_M = 5.5;
+/**
+ * Jarak menyamping (m) dari tepi aspal trek ke tengah jalan pit, lalu dari sana ke teluk sisi garasi dan sisi pit wall.
+ * Kru selebar ±3,35 m dari tengah teluk muat di kedua sisi tanpa menginjak lajur mobil yang lewat.
+ */
+const LANE_FROM_TRACK_M = 8.7;
+const GARAGE_BAY_M = 5.2;
+const WALL_BAY_M = 4.7;
 /** Ruas lurus sejajar di teluk, sebelum & sesudah titik berhenti (m). */
 const BAY_STRAIGHT_M = 3;
 /** Panjang manuver melipir jalan pit <-> teluk (m). */
 const BAY_MERGE_M = 13;
-/** Mobil kedua dari tim yang sama menunggu sejauh ini (m) di belakang titik berhenti. */
-export const PIT_QUEUE_M = 11;
 
 export interface PitLayout {
   /** Panjang jalan pit (m dunia). */
@@ -23,10 +27,12 @@ export interface PitLayout {
   /** Tengah deretan gedung (x) dan garis tengah jalan pit di ruas lurus (z). */
   centerX: number;
   laneZ: number;
-  /** Jarak ke kanan dari garis tengah jalan pit ke tengah teluk (m). */
+  /** Jarak ke kanan dari garis tengah jalan pit ke tengah teluk sisi garasi (m). */
   bayOffsetM: number;
-  /** Per tim: x teluk & posisi pitT (0..1) titik berhentinya. */
-  bays: Array<{ x: number; boxT: number }>;
+  /** Per tim: x gedungnya. */
+  teamX: number[];
+  /** Per pembalap (indeks id-1): x teluk, posisi pitT (0..1) titik berhentinya, dan jarak ke kanan dari jalan pit (m, negatif = sisi pit wall). */
+  bays: Array<{ x: number; boxT: number; offsetM: number }>;
 }
 
 /** Titik bantu ini (m) dari kedua ujung menjaga ruas lurus tetap lurus; tanpa itu spline menggembung ±3 m ke arah gedung. */
@@ -43,6 +49,9 @@ export function buildPitCurve(
   const mergeZ = 20 + data.trackWidth * 0.5 - 3;
   entry.setZ(mergeZ);
   exit.setZ(mergeZ);
+  const laneZ = 20 + data.trackWidth * 0.5 + LANE_FROM_TRACK_M;
+  straightStart.setZ(laneZ);
+  straightEnd.setZ(laneZ);
   const shifted = (p: THREE.Vector3, dx: number) => p.clone().setX(p.x + dx);
   const curve = new THREE.CatmullRomCurve3(
     [
@@ -65,7 +74,6 @@ export function buildPitLayout(
   curve: THREE.Curve<THREE.Vector3>,
   straightStart: THREE.Vector3,
   straightEnd: THREE.Vector3,
-  pitWidth: number,
   teamCount: number
 ): PitLayout {
   const centerX = (straightStart.x + straightEnd.x) / 2;
@@ -80,15 +88,14 @@ export function buildPitLayout(
     }
     return (lo + hi) / 2;
   };
+  const teamX = Array.from({ length: teamCount }, (_, i) => centerX + (i - (teamCount - 1) / 2) * PIT_BAY_SPACING_M);
   return {
     lengthM: curve.getLength(),
     centerX,
     laneZ: straightStart.z,
-    bayOffsetM: pitWidth / 2 + BAY_CLEARANCE_M,
-    bays: Array.from({ length: teamCount }, (_, i) => {
-      const x = centerX + (i - (teamCount - 1) / 2) * PIT_BAY_SPACING_M;
-      return { x, boxT: tAtX(x) };
-    }),
+    bayOffsetM: GARAGE_BAY_M,
+    teamX,
+    bays: teamX.flatMap((x) => [GARAGE_BAY_M, -WALL_BAY_M].map((offsetM) => ({ x, boxT: tAtX(x), offsetM }))),
   };
 }
 
@@ -100,22 +107,22 @@ export function pitBayBlend(distanceToBoxM: number): number {
 
 const _tangent = new THREE.Vector3();
 
-/** Posisi mobil di jalan pit / teluk timnya pada `pitT`. */
+/** Posisi mobil pembalap `driverId` di jalan pit / teluknya pada `pitT`. */
 export function pitCarPosition(
   curve: THREE.Curve<THREE.Vector3>,
   layout: PitLayout,
-  teamIndex: number,
+  driverId: number,
   pitT: number,
   out: THREE.Vector3
 ): THREE.Vector3 {
   const t = Math.max(0, Math.min(1, pitT));
   curve.getPointAt(t, out);
-  const bay = layout.bays[teamIndex];
+  const bay = layout.bays[driverId - 1];
   const blend = bay ? pitBayBlend((t - bay.boxT) * layout.lengthM) : 0;
   if (blend === 0) return out;
   curve.getTangentAt(t, _tangent).normalize();
   // Kanan arah laju = tangent × up
-  const off = blend * layout.bayOffsetM;
+  const off = blend * bay.offsetM;
   out.x -= _tangent.z * off;
   out.z += _tangent.x * off;
   return out;

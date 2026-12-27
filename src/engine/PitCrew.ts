@@ -87,10 +87,11 @@ export class PitCrew {
   /** Fase terakhir saat mobil di box, dipertahankan selama mobil keluar. */
   private lastPhase = 0;
 
-  /** Satu kru per tim, di teluk tim itu (`pos`, menghadap `tangent`), berbaju warna tim. */
+  /** Satu kru per pembalap, di teluknya (`pos`, menghadap `tangent`), berbaju warna tim. `outerSide`: 1 = sisi luar di kanan (garasi), -1 = di kiri (pit wall). */
   constructor(
-    private readonly teamIndex: number,
+    private readonly driverId: number,
     private readonly boxT: number,
+    private readonly outerSide: 1 | -1,
     pos: THREE.Vector3,
     tangent: THREE.Vector3,
     teamColor: number,
@@ -125,11 +126,11 @@ export class PitCrew {
     this.tyres = new THREE.InstancedMesh(tyreGeo, tyreMat, 8);
     this.frontJack = new THREE.Mesh(jackGeo, jackMat);
     this.rearJack = new THREE.Mesh(jackGeo, jackMat);
-    // Lampu rilis otomatis (pengganti "lollipop man") di depan box, sisi gedung (mobil keluar ke kiri, ke jalan pit)
+    // Lampu rilis otomatis (pengganti "lollipop man") di depan box, di sisi yang menjauhi jalan pit
     const light = new THREE.Mesh(lightGeo, this.lightMat);
-    light.position.set(2.6, 2.3, -5.2);
+    light.position.set(outerSide * 2.6, 2.3, -5.2);
     const post = new THREE.Mesh(postGeo, gunMat);
-    post.position.set(2.6, 1.1, -5.2);
+    post.position.set(outerSide * 2.6, 1.1, -5.2);
     for (const m of [this.bodies, this.heads, this.guns, this.tyres]) m.frustumCulled = false;
     this.root.add(this.bodies, this.heads, this.guns, this.tyres, this.frontJack, this.rearJack, light, post);
   }
@@ -139,16 +140,14 @@ export class PitCrew {
     return this.servedDriverId;
   }
 
-  /** Pilih mobil tim ini yang sedang/akan diservis dan gambar pose kru. Mengembalikan frame bila ada. */
+  /** Gambar pose kru bila mobilnya sedang/akan diservis. Mengembalikan frame bila ada. */
   public update(drivers: DriverState[]): PitCrewFrame | null {
     const near = (d: DriverState): boolean =>
-      d.teamIndex === this.teamIndex &&
+      d.id === this.driverId &&
       (d.pitState === 'pit_box' ||
         (d.pitState === 'pit_in' && d.pitT > this.boxT - CREW_APPEAR_BEFORE_T) ||
         (d.pitState === 'pit_out' && d.pitT < this.boxT + CREW_LEAVE_AFTER_T));
-    const candidates = drivers.filter(near);
-    const served =
-      candidates.find((d) => d.pitState === 'pit_box') ?? candidates.find((d) => d.pitState === 'pit_out') ?? candidates[0];
+    const served = drivers.find(near);
     if (!served) {
       this.root.visible = false;
       this.servedDriverId = -1;
@@ -215,7 +214,7 @@ export class PitCrew {
     }
 
     // Jack depan di depan hidung (bergeser ke samping setelah turun), jack belakang tetap di tempat
-    const frontJackX = 2.2 * f.frontJackClear;
+    const frontJackX = this.outerSide * 2.2 * f.frontJackClear;
     this.person(12, frontJackX, -3.9, STAND_HEIGHT);
     this.frontJack.position.set(frontJackX * 0.6, 0.25 + PitCrew.liftMeters(f), -3.2);
     this.person(13, 0, 3.5, STAND_HEIGHT);
@@ -225,8 +224,8 @@ export class PitCrew {
     this.person(15, 1.35, -0.2, STAND_HEIGHT);
     this.person(16, -1.25, -3.1, KNEEL_HEIGHT);
     this.person(17, 1.25, -3.1, KNEEL_HEIGHT);
-    this.person(18, 3.1, -5.0, STAND_HEIGHT);
-    this.person(19, 3.1, -3.6, STAND_HEIGHT);
+    this.person(18, this.outerSide * 3.1, -5.0, STAND_HEIGHT);
+    this.person(19, this.outerSide * 3.1, -3.6, STAND_HEIGHT);
 
     for (const m of [this.bodies, this.heads, this.guns, this.tyres]) m.instanceMatrix.needsUpdate = true;
     if (this.tyres.instanceColor) this.tyres.instanceColor.needsUpdate = true;

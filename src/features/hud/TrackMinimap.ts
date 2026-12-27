@@ -1,4 +1,4 @@
-import { compareRacePosition, DriverState } from '../../engine/RaceSimulation';
+import type { RaceSimulation } from '../../engine/RaceSimulation';
 
 export interface Point2D {
   x: number;
@@ -6,21 +6,17 @@ export interface Point2D {
 }
 
 /**
- * Widget minimap trek 2D & live ranking pemain dalam room:
- * menampilkan ranking Anda (`P3 / 20 · KAY`), daftar posisi semua pemain online,
+ * Widget minimap trek 2D & live ranking pemain dalam room: daftar posisi semua pemain online,
  * serta bendera/flag 3 huruf (KAY, RAF, dll.) di atas lintasan.
  */
 export class TrackMinimap {
-  private readonly rankHeader: HTMLElement;
   private readonly roomRankList: HTMLElement;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private outline: Point2D[] = [];
   private lastRoomListHtml = '';
-  private lastHeaderText = '';
 
-  constructor(rankHeader: HTMLElement, roomRankList: HTMLElement, canvas: HTMLCanvasElement) {
-    this.rankHeader = rankHeader;
+  constructor(roomRankList: HTMLElement, canvas: HTMLCanvasElement) {
     this.roomRankList = roomRankList;
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
@@ -46,36 +42,23 @@ export class TrackMinimap {
     };
   }
 
-  public render(drivers: DriverState[], myDriverId: number): void {
-    if (drivers.length === 0) return;
+  public render(sim: RaceSimulation, myDriverId: number): void {
+    const sorted = sim.liveStandings();
+    if (sorted.length === 0) return;
 
-    const sorted = drivers
-      .slice()
-      .sort(compareRacePosition);
-
-    let myRank = 0;
-    let myCode = 'PLR';
-    const roomPlayers: Array<{ rank: number; code: string; isMe: boolean; name: string }> = [];
+    const roomPlayers: Array<{ rank: number | string; code: string; isMe: boolean; name: string }> = [];
 
     for (let i = 0; i < sorted.length; i++) {
       const d = sorted[i];
-      const rank = i + 1;
+      const rank = sim.livePosition(d) ?? '-';
       const isMe = d.id === myDriverId;
-      if (isMe) {
-        myRank = rank;
-        myCode = d.code;
-      }
       if (isMe || d.isRemotePeer) {
         roomPlayers.push({ rank, code: d.code, isMe, name: d.fullName });
       }
     }
 
-    const headerText = `P${myRank || '-'} / ${sorted.length} · ${myCode}`;
-    if (headerText !== this.lastHeaderText) {
-      this.rankHeader.textContent = headerText;
-      this.lastHeaderText = headerText;
-    }
-
+    // Sendirian: posisinya sudah ada di papan kiri atas
+    if (roomPlayers.length < 2) roomPlayers.length = 0;
     const listHtml = roomPlayers
       .map(
         (p) =>
@@ -108,12 +91,12 @@ export class TrackMinimap {
       else ctx.lineTo(toX(p.x), toY(p.z));
     }
     ctx.closePath();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(8, 9, 13, 0.55)';
+    ctx.lineWidth = 7;
     ctx.lineJoin = 'round';
     ctx.stroke();
 
-    ctx.strokeStyle = '#334155';
+    ctx.strokeStyle = '#f4f4f5';
     ctx.lineWidth = 3;
     ctx.stroke();
 
@@ -124,7 +107,7 @@ export class TrackMinimap {
       const p = this.sampleOutline(d.trackT);
       ctx.beginPath();
       ctx.arc(toX(p.x), toY(p.z), 2.3, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.65)';
+      ctx.fillStyle = '#8b8f9a';
       ctx.fill();
     }
 
@@ -147,7 +130,7 @@ export class TrackMinimap {
       // Car marker dot
       ctx.beginPath();
       ctx.arc(cx, cy, isMe ? 4.8 : 4.2, 0, Math.PI * 2);
-      ctx.fillStyle = isMe ? '#10b981' : '#f59e0b';
+      ctx.fillStyle = isMe ? '#ffd60a' : '#f59e0b';
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = '#0f172a';
@@ -159,7 +142,7 @@ export class TrackMinimap {
       const bx = Math.max(2, Math.min(w - bw - 2, cx - bw * 0.5));
       const by = Math.max(2, cy - bh - 5);
 
-      ctx.fillStyle = isMe ? '#059669' : '#d97706';
+      ctx.fillStyle = isMe ? '#ffd60a' : '#d97706';
       ctx.beginPath();
       ctx.roundRect(bx, by, bw, bh, 3);
       ctx.fill();
@@ -167,7 +150,7 @@ export class TrackMinimap {
       ctx.strokeStyle = '#f8fafc';
       ctx.stroke();
 
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = isMe ? '#08090d' : '#ffffff';
       ctx.fillText(label, bx + bw * 0.5, by + bh * 0.5 + 0.5);
     }
   }

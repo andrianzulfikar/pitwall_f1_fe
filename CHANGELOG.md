@@ -5,6 +5,39 @@ crashes, wrong values/config, race conditions, silent failures. Feature work,
 refactors, and performance-only changes are not listed here.
 Reverse-chronological, headings `## FE X.Y.Z (YYYY-MM-DD)`.
 
+## FE 0.0.18 (2026-12-27)
+- **Balapan berjalan di balik layar "putar HP" saat dimulai dengan HP tegak.** Perbaikan: balapan lokal ditahan sampai HP mendatar.
+- **HP yang memori grafisnya pernah habis bisa kehabisan lagi di setiap sesi.** Akar masalah: batas kualitas setelah kejadian itu tidak disimpan. Tes regresi: `test/autoQuality.test.ts`.
+- **Mode hemat baterai 30 FPS menurunkan gambar sampai terendah tanpa hasil.** Akar masalah: FPS yang dibatasi perangkat dianggap beban berat. Tes regresi: `test/autoQuality.test.ts`.
+- **Angka speedometer tiga digit menyentuh KM/H.** Perbaikan: lebar angka dibuat tetap untuk tiga digit.
+
+## FE 0.0.17 (2026-12-27)
+- **Waktu kualifikasi pemain online yang finis terakhir bisa hilang.** Akar masalah: selesai tidaknya pemain lain dibaca dari posisi yang diproyeksikan ke depan, jadi kualifikasi ditutup sebelum waktunya tiba. Perbaikan: memakai laporan pemain itu sendiri. Tes regresi: `test/onlineSync.test.ts`.
+- **Lap terakhir balapan tidak masuk waktu lap terbaik.** Akar masalah: jam lap berhenti di langkah yang sama dengan garis finis. Tes regresi: `test/homeRaceUi.test.ts`.
+- **Simpanan yang dibuat saat kualifikasi memuat balapan rusak.** Akar masalah: posisi mobil di pit ikut disimpan. Perbaikan: menyimpan baru bisa setelah lap pemanasan. Tes regresi: `test/homeRaceUi.test.ts`.
+- **Ban yang dipilih di garasi menu awal hilang setelah membuka lobi.** Akar masalah: garasi masih memakai cuaca room. Tes regresi: `test/homeRaceUi.test.ts`.
+- **Jarak ke mobil yang sudah finis terus bertambah di papan posisi.** Tes regresi: `test/homeRaceUi.test.ts`.
+- **Menu jeda tetap menutupi lobi dan hasil balapan online.**
+- **Kualifikasi ditutup sebelum pembalap yang pelan mencatat waktu.** Akar masalah: batas waktunya memakai laju rata-rata yang sama untuk semua sirkuit, padahal Monaco, Singapore, dan Hungaroring jauh lebih lambat. Perbaikan: batas waktu dihitung dari lap ideal tiap sirkuit. Tes regresi: `test/qualifying.test.ts`.
+- **Pemain tampil P1 saat kualifikasi padahal belum punya waktu lap.** Akar masalah: pembalap tanpa waktu diurutkan menurut nomor mobil, dan Live Timing serta chip pemain room memakai jarak tempuh. Perbaikan: satu urutan untuk semua papan (`liveStandings`), dan posisi ditulis `-` sampai ada waktu lap. Tes regresi: `test/homeRaceUi.test.ts`.
+- **Mobil AI bisa menabrak mobil yang baru keluar pit.** Akar masalah: AI tidak memperhitungkan mobil yang sedang bergabung dari jalan pit saat pindah lajur. Tes regresi: `test/pitLane.test.ts`.
+- **Mobil saling tembus saat diantar ke grid.** Akar masalah: semua mobil diarahkan ke satu jalur tengah tanpa memeriksa mobil di sampingnya, dan yang datang kencang terlambat mengerem. Perbaikan: tiap mobil lewat sisi kotaknya sendiri, menunggu bila sampingnya terisi, dan mengerem lebih awal. Tes regresi: `test/qualifying.test.ts`.
+- **Teks chip status tidak di tengah.** Perbaikan: isi chip dirata-tengahkan.
+- **Pembalap yang ditabrak bisa kena penalti 5 detik.** Akar masalah: mobil yang terpental tidak dianggap hilang kendali, jadi pantulannya ke mobil lain dinilai sebagai tabrakan keras. Perbaikan: 3 detik setelah senggolan kedua mobil tidak dinilai, dan lawan yang memotong jalur atau menabrak dari belakang dianggap bersalah. Tes regresi: `test/penalty.test.ts`.
+
+## FE 0.0.16 (2026-12-26)
+- **Suara mesin dan hujan mati di balapan online setelah tombol jeda ditekan.** Akar masalah: jeda diperiksa tanpa melihat bahwa balapan online berjalan terus.
+- **Garis hitam menyapu layar saat menikung.** Akar masalah: gantry iklan berdiri di tikungan, balok gelapnya dan bayangannya melintang di layar. Perbaikan: gantry hanya di jalan lurus dan tanpa bayangan. Tes regresi: `test/penalty.test.ts`.
+- **Kedipan hitam sekali saat kualitas gambar diturunkan otomatis.** Akar masalah: kanvas dikosongkan setelah digambar. Perbaikan: digambar ulang di bingkai yang sama.
+- **Penghitung FPS melaporkan terlalu tinggi di bawah 20 FPS.** Akar masalah: waktu bingkai dibatasi 50 ms sebelum dihitung.
+- **Tinggi widget LAP berbeda dari widget lain.** Perbaikan: 44 px.
+- **Tinggi chip status berbeda dari tombol DRV di sampingnya.** Perbaikan: keduanya 44 px.
+- **Balapan ulang mewarisi cuaca akhir balapan sebelumnya.** Perbaikan: cuaca awal dipasang lagi. Tes regresi: `test/raceWeather.test.ts`.
+- **Radio tim menyebut kehilangan posisi dan hal lain saat mobil diantar ke pit.** Perbaikan: selama itu hanya pesan soal pit yang keluar. Tes regresi: `test/teamRadio.test.ts`.
+- **Tombol Mulai balapan terpotong di layar pendek.** Perbaikan: kartu menu mengikuti tinggi layar.
+- **Mobil sulit keluar dari kerikil dan rumput.** Akar masalah: tenaga dorong dibatasi grip tanah yang sangat rendah, dan mundur baru bisa setelah rem dilepas. Tes regresi: `test/gravel.test.ts`.
+- **Dua mobil satu tim mengantre di teluk pit yang sama.** Perbaikan: tiap pembalap punya teluk sendiri. Tes regresi: `test/simulation.test.ts`, `test/pitLane.test.ts`.
+
 ## FE 0.0.15 (2026-12-25)
 - **Host yang memuat ulang halaman setelah membuat room keluar dari room.** Akar masalah: kode room tidak ada di alamat halaman. Perbaikan: kode room dicatat di alamat saat masuk room. Tes regresi: `test/onlineSync.test.ts`.
 - **Setelah membuka link room yang sudah bubar, muat ulang tidak kembali ke menu awal.** Tes regresi: `test/onlineSync.test.ts`.

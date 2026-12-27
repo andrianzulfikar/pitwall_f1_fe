@@ -7,7 +7,7 @@ import { RaceSimulation, WORLD_SCALE } from '../src/engine/RaceSimulation';
 import { buildTrackCurves, trackHeadings } from '../src/engine/trackLayout';
 
 const env = (): CarEnv => ({
-  grip: 1, massKg: 850, powerFactor: 1, capKmh: Infinity, dragPerS: 0, ers: 'auto', battery: 80, manualGear: null, drsAllowed: false,
+  grip: 1, massKg: 850, powerFactor: 1, capKmh: Infinity, dragPerS: 0, ers: 'auto', battery: 80, manualGear: null, drsAllowed: false, looseGroundPush: 0,
 });
 
 /** Mobil pemain sendirian di sirkuit lingkaran beradius `radiusM` (m dunia, positif = belok kiri, 0 = lurus). */

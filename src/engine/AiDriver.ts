@@ -2,6 +2,7 @@
  * Logika murni mobil AI: profil kecepatan, racing line, lalu lintas (menyalip / mengikuti), dan gaya pembalap.
  * Jarak "trek" = skala kecepatan (effectiveTrackLength); jarak "tabrakan" = circuitLengthMeters.
  */
+import type { TeamDef } from '../core/teams';
 import { G } from './CarPhysics';
 
 /** Grip mekanis (g) tanpa downforce, dan v² (m²/s²) per 1 g downforce; disetel agar waktu lap AI tetap ±2% dari model lama. */
@@ -55,6 +56,8 @@ const CREEP_MS = 6;
 /** Di bawah safety car hanya mobil yang nyaris berhenti boleh dilewati. */
 const SC_PASSABLE_MS = 20;
 const MAX_ID = 64;
+/** Lawan sejauh ini (m) di depan diserang. */
+const ATTACK_GAP_M = 60;
 
 /** Porsi kemampuan yang datang dari level tim. */
 const TEAM_SKILL_SHARE = 0.6;
@@ -89,6 +92,12 @@ export class AiTrack {
     const l = Math.floor(x);
     const a = sample(this.profiles[l], t, this.samples);
     return a + (sample(this.profiles[l + 1], t, this.samples) - a) * (x - l);
+  }
+
+  /** Waktu lap ideal (dtk) dari profil kecepatan grip penuh, tanpa batas akselerasi. */
+  public idealLapSec(): number {
+    const v = this.profiles[Math.round((1 - GRIP_MIN) / GRIP_STEP)];
+    return v.reduce((sec, ms) => sec + this.lengthM / this.samples / ms, 0);
   }
 
   /** Offset lateral racing line (m, positif = kanan). */
@@ -166,14 +175,33 @@ function hash01(a: number, b: number): number {
 
 /** Kemampuan tetap per pembalap + sedikit naik turun per lap. */
 /** `rank` = urutan level tim (0 = terbaik .. 19): tim kuat lebih cepat, tapi pembalapnya tetap bervariasi. */
+/** AI tim terlemah menahan diri sekian km/h di bawah laju puncak mobilnya; tim berlevel 100 memakai semuanya. */
+const AI_HOLD_BACK_KMH = 4;
+/** Tambahan grip tikungan semua AI, dan tambahan lagi untuk tim berlevel 100 (kuadrat level: hanya papan atas yang terasa). */
+const AI_CORNER = 0.03;
+const AI_TOP_TEAM_CORNER = 0.025;
+
+export type AiLevel = 'easy' | 'normal' | 'hard';
+export const DEFAULT_AI_LEVEL: AiLevel = 'hard';
+/** Porsi laju AI per tingkat. Mudah disetel setara pemain yang hanya mengikuti panah panduan. */
+export const AI_LEVEL_SPEED: Record<AiLevel, number> = { easy: 0.76, normal: 0.88, hard: 1 };
+/** Tingkat AI dari localStorage / select; yang tidak dikenal jadi bawaan. */
+export function parseAiLevel(raw: unknown): AiLevel {
+  return (Object.keys(AI_LEVEL_SPEED) as AiLevel[]).find((l) => l === raw) ?? DEFAULT_AI_LEVEL;
+}
+
+export const aiTopKmh = (team: TeamDef): number => team.topSpeedKmh - AI_HOLD_BACK_KMH * (1 - team.level / 100);
+export const aiCornerBonus = (team: TeamDef): number => AI_CORNER + AI_TOP_TEAM_CORNER * (team.level / 100) ** 2;
+
 export function driverForm(id: number, lap: number, out: DriverForm, rank = (id * 7) % 20): DriverForm {
   // 7 dan 13 koprima dengan 20: 20 pembalap tersebar rata
   const skill = TEAM_SKILL_SHARE * (1 - rank / 19) + (1 - TEAM_SKILL_SHARE) * (((id * 7) % 20) / 19);
   const braking = ((id * 13) % 20) / 19;
   const day = hash01(id, lap) - 0.5;
-  out.pace = 0.983 + 0.028 * skill + 0.004 * day;
-  out.corner = 0.975 + 0.04 * skill + 0.01 * day;
-  out.brakeM = 6 * (1 - braking) + 2 * (day + 0.5);
+  // Selisih terbaik dan terlemah sengaja kecil supaya rombongan tetap rapat dan saling menyalip
+  out.pace = 0.995 + 0.016 * skill + 0.004 * day;
+  out.corner = 1 + 0.025 * skill + 0.01 * day;
+  out.brakeM = 3 * (1 - braking) + 2 * (day + 0.5);
   return out;
 }
 
@@ -238,12 +266,29 @@ export class AiTraffic {
     }
   }
 
+  /** Mobil `i` keluar dari jalan pit dan segera ada di lajur `lane`: AI di trek tidak boleh pindah ke sana. */
+  public merging(i: number, trackT: number, lane: number): void {
+    this.s[i] = (((trackT % 1) + 1) % 1) * this.lapM;
+    this.lat[i] = lane;
+    this.active[i] = 1;
+  }
+
   /** Jarak (m tabrakan) mobil `j` di depan (+) / belakang (-) mobil `i`. */
   private gap(i: number, j: number): number {
     let d = this.s[j] - this.s[i];
     if (d > this.lapM / 2) d -= this.lapM;
     else if (d < -this.lapM / 2) d += this.lapM;
     return d;
+  }
+
+  /** Mobil `i` sedang memburu mobil di depannya. */
+  public isChasing(i: number): boolean {
+    for (let j = 0; j < this.count; j++) {
+      if (j === i || !this.active[j]) continue;
+      const g = this.gap(i, j);
+      if (g > 0 && g < ATTACK_GAP_M) return true;
+    }
+    return false;
   }
 
   /** Lajur `c` kosong dari samping/belakang mobil `i` sampai sedikit melewati sasaran. */

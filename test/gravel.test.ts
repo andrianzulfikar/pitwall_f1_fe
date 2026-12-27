@@ -68,6 +68,25 @@ test('Kerikil: dari diam selalu bisa keluar, kering & hujan, 30/60 fps, dan teta
   }
 });
 
+test('Terjebak di kerikil atau rumput: maju dan mundur cepat, cukup menahan pedal', () => {
+  for (const bits of [RUNOFF_GRAVEL_RIGHT, 0]) {
+    for (const water of [0, 100]) {
+      const go = setup(bits, OFF, 0, water);
+      go.sim.setManualInput(go.d.id, 0, 1, 0);
+      for (let i = 0; i < 120; i++) go.sim.step(1 / 60);
+      assert.ok(go.d.speedKmh > 28, `maju 2 dtk: ${go.d.speedKmh.toFixed(0)} km/h`);
+
+      // Masih melaju pelan, rem ditahan terus: berhenti lalu langsung mundur tanpa perlu dilepas dulu
+      const back = setup(bits, OFF, 20, water);
+      const from = back.d.totalProgress;
+      back.sim.setManualInput(back.d.id, 0, 0, 0.6);
+      for (let i = 0; i < 180; i++) back.sim.step(1 / 60);
+      assert.ok(back.sim.car.reverse && back.d.speedKmh > 18, `mundur 3 dtk: ${back.d.speedKmh.toFixed(0)} km/h`);
+      assert.ok(back.d.totalProgress < from, 'benar-benar mundur');
+    }
+  }
+});
+
 test('Dinding ban: menahan mobil, kecepatan berkurang, rusak ringan, tidak menabrak tiap frame', () => {
   const { sim, d } = setup(RUNOFF_TYRES_RIGHT, 11, 150);
   const limit = sim.trackHalfWidth + 6.5;

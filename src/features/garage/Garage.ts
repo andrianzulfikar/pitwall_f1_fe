@@ -17,6 +17,7 @@ const TYRE_FOR: Record<Weather, TyreCompound> = { dry: 'M', light: 'I', heavy: '
 
 export const teamIndexOf = (driverId: number): number => Math.floor((driverId - 1) / 2);
 const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
+const teamStats = (team: (typeof F1_TEAMS)[number]): string => `Level ${team.level} · ${team.topSpeedKmh} km/h`;
 
 /** Pembalap bebas berikutnya setelah `driverId` (1..20); dirinya sendiri bila belum dipakai. */
 export function freeDriver(driverId: number, taken: ReadonlyMap<number, string>): number {
@@ -47,10 +48,10 @@ export class Garage {
     this.root.className = 'garage';
     this.root.innerHTML = `
       <legend>Garasi</legend>
+      <label class="garage-name"><span>Nama pembalap</span><input id="garageNameInput" type="text" maxlength="24" autocomplete="off" enterkeyhint="done" /></label>
       <div class="garage-teams" role="group" aria-label="Pilih tim"></div>
       <div class="garage-car"></div>
       <div class="garage-drivers" role="group" aria-label="Pilih pembalap"></div>
-      <label class="garage-name"><span>Nama pembalap</span><input id="garageNameInput" type="text" maxlength="24" autocomplete="off" /></label>
       <div class="garage-setup">
         <div class="garage-tyres" role="group" aria-label="Ban start"></div>
         <div class="garage-gears" role="group" aria-label="Girboks"></div>
@@ -58,10 +59,14 @@ export class Garage {
     this.root.addEventListener('click', (e) => this.handleClick(e));
     const input = this.nameInput();
     input.value = this.customName;
-    input.addEventListener('change', () => {
+    // Disimpan sambil diketik; lobi baru dikabari saat selesai (blur/Enter)
+    input.addEventListener('input', () => {
       this.customName = cleanPlayerName(input.value);
-      input.value = this.customName;
       localStorage.setItem(NAME_KEY, this.customName);
+      this.render();
+    });
+    input.addEventListener('change', () => {
+      input.value = this.customName;
       this.changed();
     });
     this.render();
@@ -164,7 +169,7 @@ export class Garage {
 
     fill('.garage-teams', F1_TEAMS.map((tm, i) => {
       const full = this.taken.has(i * 2 + 1) && this.taken.has(i * 2 + 2);
-      return `<button type="button" data-team="${i}" aria-pressed="${i === teamIndex}" ${full ? 'disabled' : ''} style="--team:${hex(tm.color)};--accent:${hex(tm.roofColor)}"><strong>${tm.name}</strong><small>Level ${tm.level}</small></button>`;
+      return `<button type="button" data-team="${i}" aria-pressed="${i === teamIndex}" ${full ? 'disabled' : ''} style="--team:${hex(tm.color)};--accent:${hex(tm.roofColor)}"><strong>${tm.name}</strong><small>${teamStats(tm)}</small></button>`;
     }).join(''));
 
     fill('.garage-car', carSvg(hex(team.color), hex(team.roofColor), hex(TYRE_COLORS[this.tyre])));
@@ -173,7 +178,7 @@ export class Garage {
       const id = teamIndex * 2 + slot + 1;
       const by = this.taken.get(id);
       const name = id === this.driverId ? this.playerName : by ?? team.driverNames[slot];
-      return `<button type="button" data-driver="${id}" aria-pressed="${id === this.driverId}" ${by ? 'disabled' : ''}><b>#${9 + id}</b> ${cleanPlayerName(name)}</button>`;
+      return `<button type="button" data-driver="${id}" aria-pressed="${id === this.driverId}" ${by ? 'disabled' : ''}><b>#${9 + id}</b> ${cleanPlayerName(name)}<small>${teamStats(team)}</small></button>`;
     }).join(''));
 
     fill('.garage-tyres', TYRES.map((ty) =>

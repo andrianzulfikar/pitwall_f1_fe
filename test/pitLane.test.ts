@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CIRCUITS, CircuitConfig } from '../src/engine/circuits';
-import { PIT_QUEUE_M, pitCarPosition } from '../src/engine/PitBays';
+import { pitCarPosition } from '../src/engine/PitBays';
 import { DriverState, PIT_BOX_STOP_T, PitState, RaceSimulation } from '../src/engine/RaceSimulation';
 import { buildTrackCurves } from '../src/engine/trackLayout';
 
@@ -37,11 +37,11 @@ function circuitSim(data: CircuitConfig) {
   sim.pitExitLaneOffset = exit.clone().sub(trackCurve.getPointAt(sim.pitExitT)).dot(right);
   sim.pitLaneLengthMeters = pitCurve.getLength() * 0.65;
   sim.pitBoxTs = pitLayout.bays.map((b) => b.boxT);
-  sim.pitQueueT = PIT_QUEUE_M / pitLayout.lengthM;
+  sim.pitBayOffsets = pitLayout.bays.map((b) => b.offsetM);
 
   /** Kotak mobil di dunia: pusat + arah hidung. */
   const pose = (d: DriverState) => {
-    const at = (t: number) => pitCarPosition(pitCurve, pitLayout, d.teamIndex, t, new THREE.Vector3());
+    const at = (t: number) => pitCarPosition(pitCurve, pitLayout, d.id, t, new THREE.Vector3());
     const pos = at(d.pitT);
     const dir = at(d.pitT + 0.003).sub(at(d.pitT - 0.003)).setY(0).normalize();
     return { x: pos.x, z: pos.z, fx: dir.x, fz: dir.z };

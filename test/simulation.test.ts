@@ -554,26 +554,33 @@ test('Pit dari diam: tanpa kemudi manual mobil jalan sendiri dari rumput ke pit,
   assert.equal(d.lap, 2);
 });
 
-test('Pit per tim: di semua sirkuit tiap tim punya teluk sendiri di luar jalan pit, jalur masuk/keluar tidak menembus gedung tetangga', async () => {
+test('Pit per pembalap: di semua sirkuit tiap mobil punya teluk sendiri, dan jalurnya tidak menembus mobil atau kru di teluk lain', async () => {
   const THREE = await import('three');
   const { buildPitCurve, buildPitLayout, pitCarPosition } = await import('../src/engine/PitBays');
   const { CIRCUITS } = await import('../src/engine/circuits');
+  /** Di sisi jalan pit kru berdiri sampai 3,35 m dari tengah teluk, pada ±3,3 m di sepanjang mobil. */
+  const CREW_SIDE_M = 3.35;
+  const CREW_ALONG_M = 3.3;
   for (const data of Object.values(CIRCUITS)) {
-    // Skala pit maks 3,2 (sama dengan CircuitBuilder; semua sirkuit mencapai batas ini)
-    const { curve, straightStart, straightEnd } = buildPitCurve(data, 3.2);
-    const layout = buildPitLayout(curve, straightStart, straightEnd, data.pitWidth, 10);
+    const { curve, straightStart, straightEnd } = buildPitCurve(data);
+    const layout = buildPitLayout(curve, straightStart, straightEnd, 10);
+    assert.equal(layout.bays.length, 20);
+    const wallZ = 20 + data.trackWidth / 2 + 0.8;
     const p = new THREE.Vector3();
-    layout.bays.forEach((bay, team) => {
-      assert.ok(Math.abs(curve.getPointAt(bay.boxT).z - layout.laneZ) < 0.3, `${data.id} jalan pit lurus di depan gedung ${team}`);
-      pitCarPosition(curve, layout, team, bay.boxT, p);
-      assert.ok(Math.abs(p.x - bay.x) < 1, `${data.id} tim ${team} berhenti di teluknya`);
-      assert.ok(p.z - 1.2 > layout.laneZ + data.pitWidth / 2 + 3, `${data.id} tim ${team} di luar jalan pit`);
-      assert.ok(bay.boxT + 16 / layout.lengthM < 0.8, `${data.id} tim ${team} sudah kembali ke jalan pit sebelum pintu keluar`);
-      // Kru tetangga di sisi jalan: paling luar 3,35 m dari tengah teluk, pada x ±3,3 m dari teluknya (jarak antar teluk 20 m)
+    layout.bays.forEach((bay, i) => {
+      const name = `${data.id} mobil ${i + 1}`;
+      assert.ok(Math.abs(curve.getPointAt(bay.boxT).z - layout.laneZ) < 0.3, `${name}: jalan pit lurus di depan teluknya`);
+      pitCarPosition(curve, layout, i + 1, bay.boxT, p);
+      assert.ok(Math.abs(p.x - bay.x) < 1 && Math.abs(p.z - layout.laneZ - bay.offsetM) < 0.3, `${name}: berhenti di teluknya`);
+      assert.ok(Math.abs(bay.offsetM) - CREW_SIDE_M > 1, `${name}: kru tidak berdiri di lajur mobil yang lewat`);
+      assert.ok(p.z - 1.2 > wallZ, `${name}: tidak menembus pit wall`);
+      assert.ok(bay.boxT + 16 / layout.lengthM < 0.8, `${name}: sudah kembali ke jalan pit sebelum pintu keluar`);
       for (let dx = -20; dx <= 20; dx += 0.5) {
-        pitCarPosition(curve, layout, team, bay.boxT + dx / layout.lengthM, p);
-        const nearNeighbour = Math.abs(dx) + 2.85 > 20 - 3.3;
-        if (nearNeighbour) assert.ok(p.z + 1.2 < layout.laneZ + layout.bayOffsetM - 3.35, `${data.id} tim ${team} dx ${dx} z ${p.z}`);
+        pitCarPosition(curve, layout, i + 1, bay.boxT + dx / layout.lengthM, p);
+        layout.bays.forEach((other, j) => {
+          if (j === i || Math.abs(p.x - other.x) > CREW_ALONG_M + 2.85) return;
+          assert.ok(Math.abs(p.z - layout.laneZ - other.offsetM) > CREW_SIDE_M + 0.9, `${name} dx ${dx}: menembus kru mobil ${j + 1}`);
+        });
       }
     });
   }
@@ -586,57 +593,37 @@ function pitSim(): RaceSimulation {
   sim.pitEntryT = 0.1;
   sim.pitExitT = 0.17;
   sim.pitLaneLengthMeters = 340;
-  sim.pitBoxTs = Array.from({ length: 10 }, (_, i) => 0.3 + i * 0.04);
-  sim.pitQueueT = 0.021;
+  sim.pitBoxTs = Array.from({ length: 20 }, (_, i) => 0.3 + Math.floor(i / 2) * 0.04);
+  sim.pitBayOffsets = Array.from({ length: 20 }, (_, i) => (i % 2 ? -4.7 : 5.2));
   return sim;
 }
 
-test('Pit per tim: dua tim diservis bersamaan di teluk masing-masing', () => {
+test('Pit per pembalap: rekan setim dan tim lain diservis bersamaan, tidak ada yang antre', () => {
   const sim = pitSim();
-  const a = sim.drivers.find((d) => d.teamIndex === 0)!;
-  const b = sim.drivers.find((d) => d.teamIndex === 6)!;
-  sim.drivers = [a, b];
-  // Berjarak sama dari teluk masing-masing, jadi tiba bersamaan
-  a.pitState = b.pitState = 'pit_in';
-  a.pitT = 0;
-  b.pitT = sim.pitBoxTs[6] - sim.pitBoxTs[0];
-  let together = false;
+  const cars = [1, 2, 13].map((id) => sim.drivers.find((d) => d.id === id)!);
+  sim.drivers = cars;
+  // Rekan setim datang berurutan, sedekat jarak aman di jalan pit
+  cars.forEach((d, i) => {
+    d.pitState = 'pit_in';
+    d.pitT = [0.1, 0.07, 0.2][i];
+  });
+  let teammates = false;
   for (let i = 0; i < 1200; i++) {
     sim.step(0.05);
-    if (a.pitState === 'pit_box') assert.equal(a.pitT, sim.pitBoxTs[0]);
-    if (b.pitState === 'pit_box') assert.equal(b.pitT, sim.pitBoxTs[6]);
-    together ||= a.pitState === 'pit_box' && b.pitState === 'pit_box';
+    for (const d of cars) if (d.pitState === 'pit_box') assert.equal(d.pitT, sim.pitBoxTs[d.id - 1]);
+    teammates ||= cars[0].pitState === 'pit_box' && cars[1].pitState === 'pit_box';
   }
-  assert.ok(together, 'servis berjalan bersamaan, tidak saling menunggu');
-  assert.equal(a.pitState, 'track');
-  assert.equal(b.pitState, 'track');
+  assert.ok(teammates, 'dua mobil satu tim diservis pada waktu yang sama');
+  assert.ok(cars.every((d) => d.pitState === 'track' && d.pitStops === 1));
 });
 
-test('Pit per tim: rekan setim antre di belakang teluk, lalu ikut diservis', () => {
-  const sim = pitSim();
-  const [a, b] = sim.drivers.filter((d) => d.teamIndex === 0);
-  sim.drivers = [a, b];
-  a.pitState = b.pitState = 'pit_in';
-  a.pitT = 0.1;
-  b.pitT = 0.05;
-  let served = false;
-  for (let i = 0; i < 1200; i++) {
-    sim.step(0.05);
-    assert.ok(!(a.pitState === 'pit_box' && b.pitState === 'pit_box'), 'satu teluk hanya untuk satu mobil');
-    if (a.pitState === 'pit_box') assert.ok(b.pitT <= sim.pitBoxTs[0] - sim.pitQueueT + 1e-9, 'menunggu di belakang');
-    served ||= b.pitState === 'pit_box';
-  }
-  assert.ok(served, 'mobil kedua ikut diservis');
-  assert.equal(b.pitState, 'track');
-});
-
-test('Online: pitT dikirim baku, titik servis pemain lain jatuh tepat di teluk tim di layar ini', () => {
+test('Online: pitT dikirim baku, titik servis pemain lain jatuh tepat di teluknya di layar ini', () => {
   const sim = pitSim();
   const me = sim.drivers.find((d) => d.teamIndex === 0)!;
   const peer = sim.drivers.find((d) => d.teamIndex === 4)!;
   me.pitT = sim.pitBoxTs[0];
   assert.ok(Math.abs(sim.toSharedPitT(me) - 0.52) < 1e-9);
-  assert.ok(Math.abs(sim.fromSharedPitT(peer, sim.toSharedPitT(me)) - sim.pitBoxTs[4]) < 1e-9);
+  assert.ok(Math.abs(sim.fromSharedPitT(peer, sim.toSharedPitT(me)) - sim.pitBoxT(peer)) < 1e-9);
   for (const t of [0, 0.2, 0.9, 1]) {
     me.pitT = t;
     assert.ok(Math.abs(sim.fromSharedPitT(me, sim.toSharedPitT(me)) - t) < 1e-9);
@@ -739,7 +726,7 @@ test('Online: pemain yang terputus atau keluar room tidak menahan balapan', () =
 function carEnv(over: Partial<CarEnv> = {}): CarEnv {
   return {
     kappa: 0, grip: 1, massKg: 850, powerFactor: 1, capKmh: Infinity, dragPerS: 0,
-    ers: 'auto', battery: 80, manualGear: null, drsAllowed: false, ...over,
+    ers: 'auto', battery: 80, manualGear: null, drsAllowed: false, looseGroundPush: 0, ...over,
   };
 }
 
@@ -882,7 +869,7 @@ test('Rem sambil menikung: setir setengah tidak membelokkan mobil jauh melebihi 
   const v = 250 / 3.6;
   const env = {
     kappa: 0, grip: 1, massKg: 880, powerFactor: 1, capKmh: Infinity, dragPerS: 0,
-    ers: 'auto' as const, battery: 80, manualGear: null, drsAllowed: false,
+    ers: 'auto' as const, battery: 80, manualGear: null, drsAllowed: false, looseGroundPush: 0,
   };
   const car = createCarState();
   syncCar(car, { id: 1, speedKmh: 250, lateralVelocity: 0, headingOffset: 0 }, 0);

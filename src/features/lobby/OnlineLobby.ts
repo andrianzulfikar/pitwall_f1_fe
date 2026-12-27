@@ -1,7 +1,7 @@
 import { CircuitId } from '../../engine/circuits';
 import { LobbyInvite, LobbyRoomInfo, LobbyUser, MultiplayerService } from '../../services/MultiplayerService';
 import { t } from '../../core/i18n';
-import { DEFAULT_TOTAL_LAPS, F1_TEAMS, LAP_OPTIONS, parseTimeOfDay, shuffleNames, TimeOfDay } from '../../core/config';
+import { DEFAULT_QUALI_LAPS, DEFAULT_TOTAL_LAPS, F1_TEAMS, LAP_OPTIONS, parseQualiLaps, parseTimeOfDay, QUALI_LAP_OPTIONS, shuffleNames, TimeOfDay } from '../../core/config';
 import { CIRCUIT_IDS, CIRCUIT_INFO, circuitOptionsHtml, flagHtml, parseCircuitId } from '../../core/circuitInfo';
 import { Weather, WEATHERS } from '../../engine/RaceSimulation';
 import { Garage, teamIndexOf } from '../garage/Garage';
@@ -10,6 +10,7 @@ export interface HttpRace {
   roomCode: string;
   circuitId: CircuitId;
   totalLaps: number;
+  qualiLaps: number;
   weather: Weather;
   timeOfDay: TimeOfDay;
   spectating: boolean;
@@ -29,6 +30,7 @@ export interface OnlineLobbyCallbacks {
   getCurrentCircuit: () => CircuitId;
   /** Lap default untuk room baru (pilihan Single Player terakhir). */
   getDefaultLaps: () => number;
+  getDefaultQualiLaps: () => number;
   garage: Pick<Garage, 'moveTo' | 'driverId' | 'playerName' | 'setTaken' | 'setWeather' | 'render'>;
 }
 
@@ -74,6 +76,7 @@ export class OnlineLobby {
   private activeCircuit: CircuitId = 'monza';
   /** Lap room aktif: pilihan host, atau lap room yang kita masuki sebagai tamu. */
   private activeLaps = DEFAULT_TOTAL_LAPS;
+  private activeQuali = DEFAULT_QUALI_LAPS;
   private activeWeather: Weather = 'dry';
   private activeTime: TimeOfDay = 'day';
   /** Baru masuk room: pembalap yang sudah dipakai orang lain harus dilepas. */
@@ -102,6 +105,7 @@ export class OnlineLobby {
     if (!this.activeRoomCode) {
       this.activeCircuit = this.cb.getCurrentCircuit();
       this.activeLaps = this.cb.getDefaultLaps();
+      this.activeQuali = this.cb.getDefaultQualiLaps();
     }
     this.mountShellOnce();
     this.cb.garage.moveTo(this.overlay.querySelector('#lobbyGarageSlot')!);
@@ -112,6 +116,8 @@ export class OnlineLobby {
   /** Pilihan di garasi berubah: kabari pemain lain di room. */
   public onGarageChange(): void {
     this.mp.updateProfile({ name: this.cb.garage.playerName, driverId: this.cb.garage.driverId });
+    // Nama host di daftar room hanya diperbarui lewat data room
+    this.pushRoomSettings();
     if (this.isOpen()) this.patchDynamicSections();
   }
 
@@ -229,6 +235,7 @@ export class OnlineLobby {
     const room = this.rooms.find((r) => r.roomCode === roomCode);
     this.launchedAt = room?.startedAt ?? 0;
     if (!this.isRoomHost && room) {
+      this.activeQuali = parseQualiLaps(room.qualiLaps);
       this.activeWeather = parseWeather(room.weather);
       this.activeTime = parseTimeOfDay(room.timeOfDay);
     }
@@ -236,10 +243,10 @@ export class OnlineLobby {
     this.mp.ready = false;
     this.mp.driverId = spectating ? 0 : this.cb.garage.driverId;
     // Tamu tidak menulis data room: room dan waktu start milik host
-    if (this.isRoomHost) this.mp.registerHostedRoom(roomCode, roomId, circuitId, players, started, totalLaps, this.activeWeather, this.activeTime);
+    if (this.isRoomHost) this.mp.registerHostedRoom(roomCode, roomId, circuitId, players, started, totalLaps, this.activeWeather, this.activeTime, this.activeQuali);
     else this.mp.markJoinedRoom(roomCode, roomId, circuitId);
     this.cb.garage.setWeather(this.activeWeather);
-    this.cb.onHttpRoomEnter?.({ roomCode, circuitId, totalLaps, weather: this.activeWeather, timeOfDay: this.activeTime, spectating });
+    this.cb.onHttpRoomEnter?.({ roomCode, circuitId, totalLaps, qualiLaps: this.activeQuali, weather: this.activeWeather, timeOfDay: this.activeTime, spectating });
     this.close();
   }
 
@@ -260,7 +267,7 @@ export class OnlineLobby {
   private pushRoomSettings(): void {
     if (!this.isRoomHost || !this.activeRoomCode || this.raceLaunched) return;
     const players = Math.max(1 + this.roomPlayers().length, 1);
-    this.mp.registerHostedRoom(this.activeRoomCode, this.activeRoomId, this.activeCircuit, players, false, this.activeLaps, this.activeWeather, this.activeTime);
+    this.mp.registerHostedRoom(this.activeRoomCode, this.activeRoomId, this.activeCircuit, players, false, this.activeLaps, this.activeWeather, this.activeTime, this.activeQuali);
   }
 
   /** Data room & kursi pembalap setelah tiap polling: pengaturan milik host, satu pembalap untuk satu pemain. */
@@ -270,6 +277,7 @@ export class OnlineLobby {
     if (!this.isRoomHost && room) {
       this.activeCircuit = parseCircuitId(room.circuitId);
       this.activeLaps = this.lapsOf(room.roomCode);
+      this.activeQuali = parseQualiLaps(room.qualiLaps);
       this.activeWeather = parseWeather(room.weather);
       this.activeTime = parseTimeOfDay(room.timeOfDay);
       this.cb.garage.setWeather(this.activeWeather);
@@ -324,7 +332,7 @@ export class OnlineLobby {
 
     if (asHost) {
       this.cb.garage.setWeather(this.activeWeather);
-      this.mp.registerHostedRoom(roomCode, roomId, circuitId, players, false, this.activeLaps, this.activeWeather, this.activeTime);
+      this.mp.registerHostedRoom(roomCode, roomId, circuitId, players, false, this.activeLaps, this.activeWeather, this.activeTime, this.activeQuali);
       this.feedbackMsg = t('Room {code} dibuat. Balapan mulai sendiri setelah semua pemain siap.', { code: roomCode });
     } else {
       this.feedbackMsg = t('Kamu masuk Room {code}. Atur mobilmu, lalu tekan Siap.', { code: roomCode });
@@ -454,6 +462,7 @@ export class OnlineLobby {
             <label><span>Sirkuit <span id="lobbyFlag"></span></span><select id="lobbyCircuitSelect">${circuitOptionsHtml(this.activeCircuit)}</select></label>
             <label><span>Cuaca</span><select id="lobbyWeatherSelect">${WEATHERS.map((w) => `<option value="${w}">${WEATHER_LABEL[w]}</option>`).join('')}</select></label>
             <label><span>Waktu balapan</span><select id="lobbyTimeSelect">${Object.entries(TIME_LABEL).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>
+            <label><span>Lap kualifikasi</span><select id="lobbyQualiSelect">${QUALI_LAP_OPTIONS.map((n) => `<option value="${n}">${n}</option>`).join('')}</select></label>
             <label><span>Jumlah Lap</span><select id="lobbyLapSelect">${LAP_OPTIONS.map((n) => `<option value="${n}">${n}</option>`).join('')}</select></label>
             <button id="lobbyCreateBtn" class="btn-primary">Buat Room</button>
           </div>
@@ -504,6 +513,7 @@ export class OnlineLobby {
       this.activeWeather = parseWeather(value('#lobbyWeatherSelect'));
       this.activeTime = parseTimeOfDay(value('#lobbyTimeSelect'));
       this.activeLaps = Number(value('#lobbyLapSelect')) || DEFAULT_TOTAL_LAPS;
+      this.activeQuali = parseQualiLaps(value('#lobbyQualiSelect'));
       this.cb.garage.setWeather(this.activeWeather);
       this.pushRoomSettings();
       this.patchDynamicSections();
@@ -657,6 +667,7 @@ export class OnlineLobby {
       ['#lobbyWeatherSelect', this.activeWeather],
       ['#lobbyTimeSelect', this.activeTime],
       ['#lobbyLapSelect', String(this.activeLaps)],
+      ['#lobbyQualiSelect', String(this.activeQuali)],
     ]) {
       const sel = this.overlay.querySelector(id) as HTMLSelectElement | null;
       if (!sel) continue;
@@ -691,7 +702,7 @@ export class OnlineLobby {
         ? ''
         : `<div class="lobby-room-head"><span>Room <strong class="invite-code">${this.escapeHtml(this.activeRoomCode)}</strong></span><button id="lobbyCopyLinkBtn">${t('Salin link undangan')}</button>${canStart ? `<button id="lobbyStartRaceBtn">${t('Mulai Balapan')}</button>` : ''}${http ? readyBtn : ''}</div>
           ${http ? `<ul class="lobby-players">${this.playerRow(this.cb.garage.playerName, this.cb.garage.driverId, this.mp.ready, true)}${this.roomPlayers().map((u) => this.playerRow(u.name, u.driverId ?? 1, u.ready === true, false)).join('')}</ul>` : ''}
-          ${http ? `<p>${t('Balapan mulai sendiri setelah semua pemain siap, diawali satu lap formasi.')}</p>` : ''}`;
+          ${http ? `<p>${t('Balapan mulai sendiri setelah semua pemain siap. Sebelumnya ada kualifikasi {n} lap untuk menentukan posisi start, lalu satu lap pemanasan.', { n: this.activeQuali })}</p>` : ''}`;
       // Ditulis hanya saat berubah: polling tidak boleh mengganti tombol yang sedang ditekan
       if (this.shownRoomHtml !== nextHtml) {
         this.shownRoomHtml = nextHtml;
