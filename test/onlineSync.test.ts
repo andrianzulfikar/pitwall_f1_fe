@@ -148,6 +148,7 @@ function lobbyUi() {
     onLeaveRace: () => undefined,
     getCurrentCircuit: () => 'monza',
     getDefaultLaps: () => 5,
+    getDefaultQualiLaps: () => 1,
   });
   Object.assign(ui, { mountShellOnce: () => undefined, patchDynamicSections: () => undefined });
   return { ui, mp, entered, races, garage, inner: ui as unknown as { feedbackMsg: string; isRoomHost: boolean } };
@@ -227,9 +228,9 @@ test('Room: tamu yang masuk ke pembalap terpakai dipindah, dan pilihan host samp
   await flush();
   assert.equal(garage.driverId, 3, 'kursi 1 dan 2 sudah dipakai');
   assert.deepEqual(entered, []);
-  server.rooms = [{ ...room(Date.now()), weather: 'heavy', timeOfDay: 'night' }];
+  server.rooms = [{ ...room(Date.now()), qualiLaps: 3, weather: 'heavy', timeOfDay: 'night' }];
   await wait(2500);
-  assert.deepEqual(races, [{ roomCode: ROOM, circuitId: 'spa', totalLaps: 5, weather: 'heavy', timeOfDay: 'night', spectating: false }]);
+  assert.deepEqual(races, [{ roomCode: ROOM, circuitId: 'spa', totalLaps: 5, qualiLaps: 3, weather: 'heavy', timeOfDay: 'night', spectating: false }]);
 });
 
 test('Room: kursi tamu dipastikan sebelum ia terlihat di room', async (t) => {
@@ -362,4 +363,26 @@ test('Online: tiap pemain memakai pembalap pilihannya, bentrok pindah ke mobil b
   await flush();
   assert.deepEqual(remote(), [1]);
   assert.equal(server.sent.at(-1)?.driverId, 0);
+});
+
+test('Online: kualifikasi pemain lain selesai menurut layarnya sendiri, bukan posisi proyeksi', async (t) => {
+  const { server, wait, flush } = fakeBrowser(t);
+  const mp = await lobby();
+  const sim = newSim();
+  sim.startIntroCountdown(10, true, 1);
+  const me = sim.drivers[0];
+  const almost = { driverId: 3, speedKmh: 300, trackT: 0.9999, totalProgress: 0.9999, updatedAt: Date.now() - 1000 };
+  server.peers = [peer(almost)];
+  Object.assign(me, { pitState: 'track', totalProgress: 0.99999, trackT: 0.99999, speedKmh: 300 });
+  mp.startHttpRaceSync(ROOM, sim, () => me.id);
+  await flush();
+  const rival = sim.drivers.find((d) => d.isRemotePeer)!;
+  assert.ok(rival.totalProgress >= 1, 'proyeksinya sudah lewat garis');
+  assert.equal(sim.qualiDone(rival), false);
+  assert.ok((server.sent[0].totalProgress as number) < 1, 'posisi sendiri tidak dikirim melewati garis sebelum waktunya ada');
+
+  server.peers = [peer({ ...almost, trackT: 0.001, totalProgress: 1.001, qualiMs: 80_000 })];
+  await wait(250);
+  assert.equal(sim.qualiDone(rival), true);
+  assert.equal(rival.qualiMs, 80_000);
 });

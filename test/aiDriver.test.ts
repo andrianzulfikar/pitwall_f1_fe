@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AiTrack, aiSteer } from '../src/engine/AiDriver';
+import { AiTrack, aiSteer, parseAiLevel } from '../src/engine/AiDriver';
 import { F1_TEAMS } from '../src/core/teams';
 import { RaceSimulation } from '../src/engine/RaceSimulation';
 
@@ -108,7 +108,7 @@ test('AI: langkah waktu 0 (dua frame berwaktu sama) tidak menghasilkan NaN', () 
   assert.ok(Number.isFinite(ai.headingOffset) && Number.isFinite(ai.laneOffset) && Number.isFinite(ai.speedKmh));
 });
 
-test('Laju puncak tim: yang ditampilkan sama dengan yang dicapai mobil pemain, dan AI tim kuat jauh lebih cepat', () => {
+test('Laju puncak tim: yang ditampilkan sama dengan yang dicapai mobil pemain, dan AI tim kuat lebih cepat tapi rapat', () => {
   const byLevel = F1_TEAMS.map((_, i) => i).sort((a, b) => F1_TEAMS[b].level - F1_TEAMS[a].level);
   const [best, worst] = [byLevel[0], byLevel[9]];
   assert.ok(F1_TEAMS[best].topSpeedKmh > F1_TEAMS[worst].topSpeedKmh + 10);
@@ -147,5 +147,35 @@ test('Laju puncak tim: yang ditampilkan sama dengan yang dicapai mobil pemain, d
   };
   const [fast, slow] = [lapSec(best), lapSec(worst)];
   console.log(`lap AI: terbaik ${fast.toFixed(1)} dtk, terlemah ${slow.toFixed(1)} dtk`);
-  assert.ok(fast < slow * 0.95, `${fast} vs ${slow}`);
+  // Tim kuat tetap lebih cepat, tapi yang terlemah tidak boleh tertinggal jauh
+  assert.ok(fast < slow * 0.99 && fast > slow * 0.93, `${fast} vs ${slow}`);
+});
+
+test('AI: menyerang dengan ERS saat memburu mobil di depan, berhenti di cadangan, dan mengisi lagi saat sendirian', () => {
+  const { sim, ai } = straight(9, [{ at: 100, lane: 0, kmh: 250 }, { at: 140, lane: 5, kmh: 250 }]);
+  sim.step(1 / 60);
+  assert.equal(ai.ersMode, 'overtake');
+  ai.ersBattery = 15;
+  sim.step(1 / 60);
+  assert.equal(ai.ersMode, 'auto');
+  sim.drivers[1].trackT = sim.drivers[1].targetTrackT = 0.6;
+  sim.step(1 / 60);
+  const before = ai.ersBattery;
+  for (let i = 0; i < 120; i++) sim.step(1 / 60);
+  assert.equal(ai.ersMode, 'auto');
+  assert.ok(ai.ersBattery > before + 1.5, `${before} -> ${ai.ersBattery}`);
+});
+
+test('Tingkat AI: makin mudah makin lambat, online selalu tingkat yang sama, nilai asing jadi sulit', () => {
+  const kmh = (level: 'easy' | 'normal' | 'hard', online = false) => {
+    const { sim, ai } = straight(9, [{ at: 100, lane: 0, kmh: 250 }]);
+    sim.aiLevel = level;
+    if (online) sim.onlineSpectating = true;
+    for (let i = 0; i < 1200; i++) sim.step(1 / 60);
+    return ai.speedKmh;
+  };
+  const [easy, normal, hard] = [kmh('easy'), kmh('normal'), kmh('hard')];
+  assert.ok(easy < normal * 0.9 && normal < hard * 0.93, `${easy} ${normal} ${hard}`);
+  assert.equal(kmh('easy', true), kmh('hard', true));
+  assert.deepEqual(['easy', 'x', null].map(parseAiLevel), ['easy', 'hard', 'hard']);
 });

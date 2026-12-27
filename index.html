@@ -5,38 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#0b1120" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="manifest" href="/manifest.json" />
+  <link rel="preload" href="/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/archivo-display-italic.woff2" as="font" type="font/woff2" crossorigin />
   <title>PitRace</title>
 </head>
 <body>
   <div id="app">
     <canvas id="race-canvas"></canvas>
 
-    <header class="top-bar">
-      <button class="bar-btn" id="menuBtn" popovertarget="settingsDrawer" aria-label="Pengaturan" title="Pengaturan">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
-      </button>
-      <span class="race-circuit" id="raceCircuit"></span>
-      <div class="lap-pill"><span id="lapBadge">LAP 1 / 5</span><small id="fpsBadge">-- FPS</small></div>
-      <div class="bar-actions" role="group" aria-label="Kendali balapan">
-        <div id="raceChip" class="race-chip hidden" role="status"></div>
-        <button class="bar-btn" id="touchDriverBtn" aria-label="Ganti Pembalap">DRV <small id="touchDriverCode">#10</small></button>
-        <button class="bar-btn" id="touchCamBtn" aria-label="Ganti Kamera">CAM</button>
-        <button class="bar-btn" id="touchPaceBtn" aria-label="Ganti Pace">PACE <small id="touchPaceVal">balanced</small></button>
-        <button class="bar-btn cyan" id="touchErsBtn" aria-label="Mode ERS">ERS <small id="touchErsVal">auto</small></button>
-        <button class="bar-btn box" id="touchBoxBtn" aria-label="Masuk Pit Stop" aria-pressed="false">PIT</button>
-      </div>
-    </header>
 
     <aside class="settings-drawer" id="settingsDrawer" popover aria-label="Pengaturan">
       <div class="drawer-head">
         <span class="brand-name">PitRace</span>
-        <span class="version-pill" id="versionBadge">v0.0.16</span>
+        <span class="version-pill" id="versionBadge">v0.0.17</span>
         <button class="bar-btn" popovertarget="settingsDrawer" popovertargetaction="hide" aria-label="Tutup">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
       </div>
-      <section>
+      <section class="race-only">
         <h3>Balapan</h3>
         <div class="drawer-row">
           <select id="circuitSelect" aria-label="Pilih Sirkuit"></select>
@@ -110,7 +98,7 @@
           </div>
         </div>
       </section>
-      <section>
+      <section class="race-only">
         <h3>Lainnya</h3>
         <div class="drawer-row">
           <button class="icon-btn" id="saveBtn" title="Simpan progres ke browser">Save</button>
@@ -119,6 +107,36 @@
         </div>
       </section>
     </aside>
+
+    <div id="raceUi">
+      <section class="race-tower" aria-label="Posisi balapan">
+        <header>
+          <span class="tower-brand">PitRace</span>
+          <small id="fpsBadge">-- FPS</small>
+          <span id="lapBadge" class="tower-lap">LAP 1 / 5</span>
+        </header>
+        <ol id="towerRows"></ol>
+      </section>
+
+      <div class="race-bar" role="group" aria-label="Kendali balapan">
+        <button class="bar-btn" id="pauseBtn" aria-label="Jeda"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
+        <button class="bar-btn" id="quickRestartBtn" aria-label="Mulai ulang balapan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9.5A8 8 0 1 1 4 13M4 4v6h6"/></svg><span class="ask">Ulangi?</span></button>
+        <button class="bar-btn" id="touchCamBtn" aria-label="Ganti Kamera"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h12v10H3zM15 11l6-3v8l-6-3"/></svg></button>
+        <div id="raceChip" class="race-chip hidden" role="status"></div>
+      </div>
+
+      <section class="lap-panel" aria-label="Waktu lap">
+        <ol id="lapSectors"><li>S1 <b></b></li><li>S2 <b></b></li><li>S3 <b></b></li></ol>
+        <div class="lap-now"><span id="lapPos"></span><time id="lapTime">-</time></div>
+        <div class="lap-best"><span>Lap terbaik</span><time id="lapBest">-</time></div>
+      </section>
+
+      <div class="action-pad" role="group" aria-label="Strategi">
+        <button class="bar-btn" id="touchPaceBtn" aria-label="Ganti Pace">PACE <small id="touchPaceVal">balanced</small></button>
+        <button class="bar-btn" id="touchErsBtn" aria-label="Mode ERS">ERS <small id="touchErsVal">auto</small></button>
+        <button class="bar-btn" id="touchDriverBtn" aria-label="Ganti Pembalap">DRV <small id="touchDriverCode">#10</small></button>
+        <button class="bar-btn box" id="touchBoxBtn" aria-label="Masuk Pit Stop" aria-pressed="false">PIT</button>
+      </div>
 
     <aside class="left-panel">
       <div class="panel-title">LIVE TIMING</div>
@@ -143,15 +161,6 @@
       <div class="mirror-track hidden" id="mirrorTrack"></div>
     </div>
 
-    <div class="rotate-overlay" id="rotateOverlay">
-      <div class="rotate-card">
-        <div class="rotate-icon">📱↻</div>
-        <h3>Putar Layar ke Landscape</h3>
-        <p>Untuk pengalaman balap penuh di Android Chrome, gunakan mode landscape.</p>
-        <button class="hud-btn active" id="lockLandscapeBtn">Aktifkan Fullscreen Landscape</button>
-      </div>
-    </div>
-
     <div class="start-overlay hidden" id="startOverlay">
       <div class="start-circuit" id="startCircuit"></div>
       <div class="fia-lights" id="fiaLights">
@@ -170,6 +179,7 @@
         <h2>Podium Results</h2>
         <div id="podiumList" class="podium-list"></div>
         <button class="hud-btn active" id="raceAgainBtn">Balapan lagi</button>
+        <button class="hud-btn" id="finishHomeBtn">Menu awal</button>
       </div>
     </div>
 
@@ -182,37 +192,119 @@
       <span id="turnHintAdvice" class="turn-hint-advice"></span>
     </div>
 
-    <div id="rightGaugesHud" class="right-gauges-hud">
-      <div id="speedCircle" class="circle-gauge speed-circle"><span id="speedCircleVal">0</span></div>
-      <div id="gearCircle" class="circle-gauge gear-circle"><span id="gearCircleVal">1</span></div>
-      <div class="assist-stack">
-        <div id="drsIndicator" class="assist-pill">DRS</div>
-        <div id="ersIndicator" class="assist-pill">ERS 82%</div>
+    <div id="dashCluster" class="dash">
+      <div class="dash-dial dash-revs"><small>REVS</small><b id="dashRevs">0%</b></div>
+      <div class="dash-core">
+        <span id="dashGear" class="dash-gear">1</span>
+        <span id="dashDrs" class="dash-pill">DRS</span>
+        <span id="dashErs" class="dash-pill">ERS 82%</span>
+        <span id="dashHealth" class="dash-health" role="img"></span>
       </div>
-      <div id="integrityCircle" class="circle-gauge integrity-circle" style="--pct:100;--ring:#10b981"><span id="integrityCircleVal">100%</span></div>
+      <div class="dash-dial dash-speed"><small>KM/H</small><b id="dashSpeed">0</b><small>RPM</small><i id="dashRpm">0</i></div>
     </div>
 
     <div id="damageMap" class="damage-map" role="img"></div>
     <div id="tyreCall" class="tyre-call hidden" role="status"></div>
 
+    <div id="fadeOverlay" class="fade-overlay" aria-hidden="true"></div>
+    <section id="qualiBoard" class="quali-board hidden"></section>
     <div id="liveTrackWidget" class="live-track-widget">
-      <div class="live-rank-header" id="liveRankHeader">P19 / 20 · PLR</div>
+      <span class="race-circuit" id="raceCircuit"></span>
       <div class="room-rank-list" id="roomRankList"></div>
       <canvas id="trackMinimapCanvas" width="176" height="112"></canvas>
     </div>
 
-    <div id="startMenuOverlay" class="start-menu-overlay">
-      <div class="start-menu-card">
-        <div class="start-menu-head">
-          <button id="menuBackBtn" class="menu-step-btn hidden">Kembali</button>
-          <h1 class="start-menu-title">PitRace</h1>
+    <div class="touch-controls" id="touchControls">
+      <div class="touch-cluster left">
+        <button class="touch-btn shift hidden" id="touchGearDownBtn" aria-label="Turun Gigi">G-</button>
+        <button class="touch-btn shift hidden" id="touchGearUpBtn" aria-label="Naik Gigi">G+</button>
+        <button class="touch-btn steer" id="touchSteerLeftBtn" aria-label="Belok Kiri"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l-8 8 8 8" /></svg></button>
+        <button class="touch-btn steer" id="touchSteerRightBtn" aria-label="Belok Kanan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8" /></svg></button>
+      </div>
+      <div class="touch-cluster right">
+        <button class="touch-btn warn" id="touchBrakeBtn" aria-label="Rem">REM</button>
+        <button class="touch-btn gas" id="touchGasBtn" aria-label="Gas">GAS</button>
+      </div>
+    </div>
+
+    <footer class="bottom-dock">
+      <div class="radio-banner">
+        <div class="radio-head" id="radioSpeaker">Marino · Race Engineer · L1</div>
+        <div class="radio-msg" id="radioText">Radio check. Track is dry and clear. Keep it tidy into Turn 1.</div>
+      </div>
+    </footer>
+
+    <div id="pauseOverlay" class="pause-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+      <div class="pause-card">
+        <h2 id="pauseTitle">Jeda</h2>
+        <button id="resumeBtn" class="start-btn">Lanjut</button>
+        <button id="pauseSettingsBtn" class="tool-btn" popovertarget="settingsDrawer">Pengaturan</button>
+        <button id="pauseHomeBtn" class="tool-btn">Menu awal</button>
+      </div>
+    </div>
+    </div>
+
+    <div class="rotate-overlay" id="rotateOverlay">
+      <div class="rotate-card">
+        <div class="rotate-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M2 9a11 11 0 0 1 3-4M22 15a11 11 0 0 1-3 4"/></svg></div>
+        <h3>Putar Layar ke Landscape</h3>
+        <p>Untuk pengalaman balap penuh di Android Chrome, gunakan mode landscape.</p>
+        <button class="hud-btn active" id="lockLandscapeBtn">Aktifkan Fullscreen Landscape</button>
+      </div>
+    </div>
+
+    <main id="startMenuOverlay" class="home">
+      <header class="home-top">
+        <h1 class="home-logo">Pit<span>Race</span></h1>
+        <div class="home-tools">
+          <button id="driverChipBtn" class="driver-chip">
+            <b id="driverChipNumber">10</b>
+            <span><strong id="driverChipName"></strong><small id="driverChipTeam"></small></span>
+          </button>
           <div class="lang-switch" role="group" aria-label="Ganti bahasa">
             <button class="lang-opt" data-lang="id" lang="id">ID</button>
             <button class="lang-opt" data-lang="en" lang="en">EN</button>
           </div>
-          <button id="menuStartBtn" class="menu-step-btn primary hidden">Mulai balapan</button>
+          <button class="tool-btn" id="homeFullscreenBtn" aria-label="Layar Penuh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
         </div>
-        <div class="start-menu-race" id="menuRace">
+      </header>
+
+      <nav class="home-nav" aria-label="Menu awal">
+        <button id="singlePlayerBtn" class="nav-main">Single Player</button>
+        <button id="multiplayerBtn" class="nav-main">Multiplayer</button>
+        <div class="nav-sub">
+          <button id="garageBtn">Garasi</button>
+          <button id="homeSettingsBtn" popovertarget="settingsDrawer">Pengaturan</button>
+        </div>
+      </nav>
+
+      <button id="trackCardBtn" class="track-card">
+        <svg viewBox="0 0 120 84" aria-hidden="true"><path id="trackCardPath" d="" /></svg>
+        <span class="track-card-text">
+          <span class="track-card-tag">Sirkuit</span>
+          <strong id="trackCardName"></strong>
+          <span class="track-card-meta"><span id="trackCardFlag"></span><span id="trackCardCountry"></span></span>
+          <span id="trackCardLength" class="track-card-length"></span>
+        </span>
+      </button>
+
+      <dl id="liveStats" class="live-stats hidden">
+        <div><dd id="liveUsers">0</dd><dt>Online sekarang</dt></div>
+        <div><dd id="liveRooms">0</dd><dt>Room aktif</dt></div>
+      </dl>
+
+      <button id="quickRaceBtn" class="quick-race">
+        <span class="quick-info"><span id="quickLaps"></span><span id="quickWeather"></span><span id="quickTime"></span><span id="quickAi"></span></span>
+        <strong>Balapan cepat</strong>
+      </button>
+
+      <section id="setupPanel" class="setup-panel hidden" aria-labelledby="setupTitle">
+        <header class="setup-head">
+          <button id="menuBackBtn" class="tool-btn" aria-label="Kembali"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+          <h2 id="setupTitle">Single Player</h2>
+          <button id="menuStartBtn" class="start-btn">Mulai balapan</button>
+        </header>
+        <div id="menuRace">
           <div class="start-menu-circuit">
             <label class="menu-field menu-field-wide">
               <span>Sirkuit</span>
@@ -221,6 +313,18 @@
             <label class="menu-field">
               <span>Jumlah Lap</span>
               <select id="menuLapSelect"></select>
+            </label>
+            <label class="menu-field">
+              <span>Lap kualifikasi</span>
+              <select id="menuQualiSelect"></select>
+            </label>
+            <label class="menu-field">
+              <span>Tingkat AI</span>
+              <select id="menuAiSelect">
+                <option value="easy">Mudah</option>
+                <option value="normal">Normal</option>
+                <option value="hard">Sulit</option>
+              </select>
             </label>
             <label class="menu-field">
               <span>Cuaca</span>
@@ -239,21 +343,10 @@
               </select>
             </label>
           </div>
-          <div class="mode-grid">
-            <button id="singlePlayerBtn" class="mode-btn">
-              <strong>Single Player</strong>
-              <span>Lawan 19 pembalap AI, tanpa internet</span>
-            </button>
-            <button id="multiplayerBtn" class="mode-btn primary">
-              <strong>Multiplayer</strong>
-              <span>Buat room dan undang teman</span>
-              <span id="multiplayerLiveStats" class="mode-badge">Memuat room aktif...</span>
-            </button>
-          </div>
         </div>
-        <div id="menuGarageSlot" class="hidden"></div>
-      </div>
-    </div>
+        <div id="menuGarageSlot"></div>
+      </section>
+    </main>
 
     <div id="glNotice" class="gl-notice hidden" role="alert">
       <span>HP kehabisan memori grafis. Gambar sedang dipulihkan, balapan tetap berjalan.</span>
@@ -262,26 +355,6 @@
 
     <div id="onlineLobbyOverlay" class="lobby-overlay hidden"></div>
     <div id="inviteToast" class="invite-toast hidden"></div>
-
-    <div class="touch-controls" id="touchControls">
-      <div class="touch-cluster left">
-        <button class="touch-btn shift hidden" id="touchGearDownBtn" aria-label="Turun Gigi">G-</button>
-        <button class="touch-btn shift hidden" id="touchGearUpBtn" aria-label="Naik Gigi">G+</button>
-        <button class="touch-btn steer" id="touchSteerLeftBtn" aria-label="Belok Kiri"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4L7 12l9 8z" /></svg></button>
-        <button class="touch-btn steer" id="touchSteerRightBtn" aria-label="Belok Kanan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4l9 8-9 8z" /></svg></button>
-      </div>
-      <div class="touch-cluster right">
-        <button class="touch-btn warn" id="touchBrakeBtn" aria-label="Rem">REM</button>
-        <button class="touch-btn gas" id="touchGasBtn" aria-label="Gas">GAS</button>
-      </div>
-    </div>
-
-    <footer class="bottom-dock">
-      <div class="radio-banner">
-        <div class="radio-head" id="radioSpeaker">Marino · Race Engineer · L1</div>
-        <div class="radio-msg" id="radioText">Radio check. Track is dry and clear. Keep it tidy into Turn 1.</div>
-      </div>
-    </footer>
   </div>
   <script type="module" src="/src/main.ts"></script>
 </body>

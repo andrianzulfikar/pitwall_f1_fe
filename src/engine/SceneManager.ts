@@ -6,6 +6,9 @@ import { CameraPreset, F1_TEAMS, QUALITY_PRESETS, QualityPreset, TimeOfDay, TYRE
 const CHASE_BACK_M = 7.5;
 const CHASE_UP_M = 2.6;
 const CHASE_LOOK_AHEAD_M = 8;
+/** Layar HP: pandangan sedikit lebih ke bawah supaya mobil naik dan tidak tertutup panel instrumen. */
+const SHORT_SCREEN_PX = 480;
+const CHASE_LOOK_UP_SHORT_M = 0;
 /** Jarak (m) perpindahan dari lajur trek ke jalan pit. */
 const PIT_ENTRY_BLEND_M = 45;
 /** Mundur sedikit saat cepat, dan laju putar kamera mengikuti hidung mobil (per detik). */
@@ -38,6 +41,7 @@ const CAR_HEIGHT_M = 1.2;
 const FINE_DETAIL_M = 32;
 import { logger } from '../core/logger';
 import { drawLivery, FRONT_TYRE_WIDTH_M, liveryFor, tyreRingGeometry, wheelGeometry } from './CarModel';
+import { Showroom } from './Showroom';
 import { buildCircuit, BuiltCircuit } from './CircuitBuilder';
 import { CIRCUITS, CircuitId } from './circuits';
 import { autoGearFor, wrapAngle } from './CarPhysics';
@@ -141,6 +145,10 @@ export class SceneManager {
   private frameCounter = 0;
   private fpsAccum = 0;
   private lowFpsSeconds = 0;
+  /** Garasi menu utama; selama ada, sirkuit tidak digambar. */
+  private showroom: Showroom | null = null;
+  /** Bingkai pertama tetap menggambar sirkuit supaya shadernya terpasang. */
+  private circuitDrawn = false;
   private onStats?: (stats: PerfStats) => void;
   /** GPU mencabut gambar (`true`) atau sudah mengembalikannya (`false`). */
   public onContextLost?: (lost: boolean) => void;
@@ -655,7 +663,23 @@ export class SceneManager {
     this.onContextLost?.(false);
   };
 
+  /** Tampilkan garasi menu utama menggantikan sirkuit; `panel` = porsi kiri layar yang tertutup UI. */
+  public setShowroom(on: boolean, driverId = 1, carNumber = driverId, tyreColor: number = TYRE_COLORS.S, panel = 0): void {
+    if (on !== (this.showroom !== null)) {
+      this.showroom?.dispose();
+      this.showroom = on ? new Showroom() : null;
+      this.showroom?.resize(window.innerWidth, window.innerHeight);
+      this.controls.enabled = !on;
+      this.frameCounter = 0;
+      this.fpsAccum = 0;
+      this.lowFpsSeconds = 0;
+    }
+    this.showroom?.setCar(driverId, carNumber, tyreColor);
+    this.showroom?.setPanel(panel);
+  }
+
   private handleResize = (): void => {
+    this.showroom?.resize(window.innerWidth, window.innerHeight);
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -668,6 +692,36 @@ export class SceneManager {
     }
   };
 
+  private drawCircuit(dt: number): void {
+    this.updateCars(dt);
+    this.updateCrashSparks(dt);
+    if (this.looseWheelLife > 0) {
+      this.looseWheelLife -= dt;
+      this.looseWheelVel.y -= 18 * dt;
+      this.looseWheelPos.addScaledVector(this.looseWheelVel, dt);
+      if (this.looseWheelPos.y < 0.38) {
+        this.looseWheelPos.y = 0.38;
+        this.looseWheelVel.y = Math.abs(this.looseWheelVel.y) * 0.48;
+        this.looseWheelVel.x *= 0.85;
+        this.looseWheelVel.z *= 0.85;
+      }
+      this.looseWheelMesh.position.copy(this.looseWheelPos);
+      this.looseWheelMesh.rotation.x += 12 * dt;
+      this.looseWheelMesh.rotation.z += 7 * dt;
+      if (this.looseWheelLife <= 0) this.looseWheelMesh.visible = false;
+    }
+    this.updateGuide();
+    this.updateCockpit();
+    this.updateCamera(dt);
+    this.shadowsHeavy = this.sun.follow(this.fxCenter());
+    this.updateRain(dt);
+    this.updateSteam(dt);
+    this.renderScene();
+    if (this.currentPreset === 'onboard' || this.cockpitCar) {
+      this.renderRearMirror3D();
+    }
+  }
+
   private startLoop(): void {
     const tick = (now: number) => {
       this.rafId = requestAnimationFrame(tick);
@@ -678,32 +732,14 @@ export class SceneManager {
       this.lastTime = now;
 
       this.onFrame?.(dt);
-      this.updateCars(dt);
-      this.updateCrashSparks(dt);
-      if (this.looseWheelLife > 0) {
-        this.looseWheelLife -= dt;
-        this.looseWheelVel.y -= 18 * dt;
-        this.looseWheelPos.addScaledVector(this.looseWheelVel, dt);
-        if (this.looseWheelPos.y < 0.38) {
-          this.looseWheelPos.y = 0.38;
-          this.looseWheelVel.y = Math.abs(this.looseWheelVel.y) * 0.48;
-          this.looseWheelVel.x *= 0.85;
-          this.looseWheelVel.z *= 0.85;
-        }
-        this.looseWheelMesh.position.copy(this.looseWheelPos);
-        this.looseWheelMesh.rotation.x += 12 * dt;
-        this.looseWheelMesh.rotation.z += 7 * dt;
-        if (this.looseWheelLife <= 0) this.looseWheelMesh.visible = false;
+      if (!this.showroom || !this.circuitDrawn) {
+        this.drawCircuit(dt);
+        this.circuitDrawn = true;
       }
-      this.updateGuide();
-      this.updateCockpit();
-      this.updateCamera(dt);
-      this.shadowsHeavy = this.sun.follow(this.fxCenter());
-      this.updateRain(dt);
-      this.updateSteam(dt);
-      this.renderScene();
-      if (this.currentPreset === 'onboard' || this.cockpitCar) {
-        this.renderRearMirror3D();
+      if (this.showroom) {
+        this.showroom.update(dt);
+        this.renderer.info.reset();
+        this.showroom.render(this.renderer);
       }
 
       this.frameCounter++;
@@ -714,7 +750,7 @@ export class SceneManager {
         const drawCalls = this.renderer.info.render.calls;
         this.onStats?.({ fps, drawCalls });
 
-        if (fps < 40 && this.quality !== 'ultra-light') {
+        if (fps < 40 && this.quality !== 'ultra-light' && !this.showroom) {
           this.lowFpsSeconds += this.fpsAccum;
           if (this.lowFpsSeconds >= 2.0) {
             if (this.renderer.getPixelRatio() > 1) {
@@ -1122,7 +1158,7 @@ export class SceneManager {
       );
       this.controls.target.set(
         car.mesh.position.x + dirX * CHASE_LOOK_AHEAD_M,
-        car.mesh.position.y + 0.8,
+        car.mesh.position.y + (window.innerHeight <= SHORT_SCREEN_PX ? CHASE_LOOK_UP_SHORT_M : 0.8),
         car.mesh.position.z + dirZ * CHASE_LOOK_AHEAD_M
       );
       this.camera.lookAt(this.controls.target);
@@ -1220,6 +1256,7 @@ export class SceneManager {
     window.removeEventListener('resize', this.handleResize);
     document.removeEventListener('visibilitychange', this.handleVisibility);
     this.controls.dispose();
+    this.showroom?.dispose();
     this.sky.dispose();
     this.rain.dispose();
     this.steam.dispose();

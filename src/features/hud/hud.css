@@ -1,0 +1,273 @@
+/* HUD balapan. Ukuran tiap widget memakai em, jadi cukup font-size induknya yang mengikuti lebar layar. */
+:root {
+  --hud-font: clamp(11px, 1.45vw, 15px);
+  --side-w: clamp(176px, 24.5vw, 268px);
+  --steer: clamp(84px, 12.4vw, 112px);
+  --brake: clamp(76px, 11.4vw, 104px);
+  --gas-w: clamp(92px, 13.4vw, 124px);
+  --gas: clamp(116px, 38dvh, 168px);
+  --shift: 52px;
+  --steer-h: var(--steer);
+  --left-controls: var(--steer-h);
+  /* Kolom kiri selebar kedua tombol setir beserta jaraknya */
+  --left-w: calc(2 * var(--steer) + 12px);
+  --hint-h: 38px;
+  --tower-h: calc(var(--hud-font) * 9.1);
+}
+body.manual-gears { --left-controls: calc(var(--steer-h) + 10px + var(--shift)); }
+/* Layar pendek dengan tombol gigi: setir dipendekkan supaya peta tetap terlihat */
+@media (max-height: 400px) { body.manual-gears { --shift: 44px; --steer-h: 76px; } }
+body.menu-open #raceUi { display: none; }
+
+/* Kiri atas: papan posisi */
+.race-tower, .lap-panel {
+  position: fixed;
+  top: calc(8px + var(--sat));
+  width: var(--side-w);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--glass);
+  font-size: var(--hud-font);
+  font-variant-numeric: tabular-nums;
+  z-index: 22;
+  pointer-events: none;
+}
+.race-tower { left: calc(10px + var(--sal)); width: var(--left-w); }
+.race-tower header { display: flex; align-items: center; gap: 0.6em; height: 2.2em; padding: 0 0.75em; }
+.tower-brand { font: italic 900 1em 'Archivo', sans-serif; font-stretch: 125%; text-transform: uppercase; }
+.race-tower header small { font-size: 0.82em; color: var(--muted); white-space: nowrap; }
+.tower-lap { margin-left: auto; font-weight: 800; white-space: nowrap; }
+.race-tower ol { list-style: none; }
+.race-tower li { display: flex; align-items: center; height: 2.3em; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.race-tower li b { width: 2.4em; text-align: center; font-weight: 800; }
+.race-tower li span { flex: 1; min-width: 0; padding-left: 0.6em; border-left: 0.28em solid var(--team); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; text-transform: uppercase; font-stretch: 112%; line-height: 1.35; }
+.race-tower li em { padding: 0 0.75em; font-style: normal; font-weight: 600; color: var(--muted); }
+.race-tower .is-me { background: color-mix(in srgb, var(--team) 55%, #1b1d25); }
+.race-tower .is-me b { align-self: stretch; display: grid; place-items: center; background: var(--paper); color: var(--ink); }
+.race-tower .is-me span { border-color: transparent; }
+.race-tower .is-me em { color: var(--paper); font-weight: 800; }
+.race-tower .is-peer b { color: #fcd34d; }
+
+/* Kanan atas: waktu lap */
+.lap-panel { right: calc(10px + var(--sar)); padding: 0.5em 0.75em 0.45em; }
+#lapSectors { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5em; }
+#lapSectors li { padding-bottom: 0.25em; border-bottom: 3px solid rgba(255, 255, 255, 0.24); font-size: 0.88em; color: var(--muted); white-space: nowrap; }
+#lapSectors li b { font-weight: 700; color: var(--paper); }
+#lapSectors .done { border-color: var(--paper); }
+#lapSectors .now { border-color: var(--accent); color: var(--paper); }
+.lap-now, .lap-best { display: flex; justify-content: space-between; align-items: baseline; }
+.lap-now { padding: 0.3em 0; }
+#lapPos { font: italic 900 1.15em 'Archivo', sans-serif; font-stretch: 125%; }
+#lapTime { font-size: 1.45em; font-weight: 800; line-height: 1.1; }
+.lap-best { padding-top: 0.35em; border-top: 1px solid rgba(255, 255, 255, 0.14); font-size: 0.88em; color: var(--muted); }
+.lap-best time { color: var(--paper); font-weight: 700; }
+
+/* Tengah atas: jeda, ulang, kamera; chip status di bawahnya */
+.race-bar { position: fixed; top: calc(8px + var(--sat)); left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 8px; width: 190px; z-index: 26; pointer-events: none; }
+.race-bar .bar-btn { pointer-events: auto; }
+.race-bar .race-chip { height: 30px; max-width: 100%; border-radius: 8px; border: 0; }
+.bar-btn {
+  min-width: 48px;
+  height: 44px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.42);
+  background: rgba(20, 22, 28, 0.62);
+  color: var(--paper);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  transition: background 0.15s, color 0.15s;
+}
+.bar-btn:hover { background: rgba(58, 62, 74, 0.85); }
+.bar-btn:active, .bar-btn.confirm { background: var(--accent); color: var(--ink); }
+.bar-btn .ask { display: none; }
+.bar-btn.confirm .ask { display: inline; }
+.bar-btn.confirm svg { display: none; }
+.race-bar .bar-btn.confirm { margin: 0 -8px; padding: 0 4px; min-width: 64px; }
+.bar-btn small { font-size: 11px; font-weight: 600; color: var(--muted); }
+.bar-btn:active small { color: inherit; }
+.bar-btn svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Kanan tengah: strategi, di antara waktu lap dan tombol gas */
+.action-pad { position: fixed; top: calc(8px + var(--sat) + var(--hud-font) * 7.4 + 14px); right: calc(10px + var(--sar)); display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 144px; z-index: 26; }
+.action-pad .bar-btn { flex-direction: column; line-height: 1.2; }
+.bar-btn.box { background: var(--accent); border-color: var(--accent); color: var(--ink); font-size: 15px; font-weight: 900; font-stretch: 120%; }
+.bar-btn.box[aria-pressed='true'] { background: #dc2626; border-color: #fca5a5; color: #fff; }
+
+/* Tombol sentuh */
+.touch-controls { display: none; position: fixed; left: calc(10px + var(--sal)); right: calc(10px + var(--sar)); bottom: calc(8px + var(--sab)); justify-content: space-between; align-items: flex-end; pointer-events: none; z-index: 25; }
+body.force-touch .touch-controls { display: flex; }
+.touch-cluster { display: flex; align-items: flex-end; gap: 12px; }
+.touch-cluster.left { display: grid; grid-template-columns: auto auto; gap: 10px 12px; justify-items: start; }
+.touch-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  border-radius: 20px;
+  border: 2px solid rgba(255, 255, 255, 0.46);
+  background: rgba(20, 22, 28, 0.5);
+  color: var(--paper);
+  font-size: clamp(14px, 2.1vw, 19px);
+  font-weight: 900;
+  font-stretch: 125%;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+/* Area tekan tak terlihat sampai separuh jarak antar-tombol */
+.touch-btn::after { content: ''; position: absolute; inset: -6px; }
+.touch-btn:active { background: rgba(247, 247, 245, 0.88); color: var(--ink); text-shadow: none; }
+.touch-btn.steer { width: var(--steer); height: var(--steer-h); }
+.touch-btn.steer svg { width: 46%; max-height: 60%; fill: none; stroke: currentColor; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
+.touch-btn.warn { width: var(--brake); height: var(--brake); border-bottom: 5px solid #f87171; }
+.touch-btn.gas { width: var(--gas-w); height: var(--gas); border-bottom: 5px solid #4ade80; }
+html[lang='en'] .touch-btn { font-size: clamp(12px, 1.7vw, 16px); font-stretch: 100%; }
+.touch-btn.shift { width: var(--steer); height: var(--shift); font-size: 15px; }
+
+/* Bawah tengah: putaran mesin, gigi, laju */
+.dash {
+  --w: min(316px, calc(100vw - 2 * var(--steer) - var(--brake) - var(--gas-w) - 72px - var(--sal) - var(--sar)));
+  position: fixed;
+  left: calc(50% + (2 * var(--steer) - var(--brake) - var(--gas-w) + var(--sal) - var(--sar)) / 2);
+  bottom: calc(8px + var(--sab));
+  transform: translateX(-50%);
+  width: var(--w);
+  height: calc(var(--w) * 0.345);
+  font-size: calc(var(--w) / 24);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 99px;
+  background: rgba(10, 11, 16, 0.84);
+  font-variant-numeric: tabular-nums;
+  z-index: 22;
+  pointer-events: none;
+}
+.dash-dial { position: relative; flex: none; width: 8.28em; height: 8.28em; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; }
+.dash-dial::before { content: ''; position: absolute; inset: 0.35em; border-radius: 50%; -webkit-mask: radial-gradient(closest-side, transparent 84%, #000 85%); mask: radial-gradient(closest-side, transparent 84%, #000 85%); }
+/* Busur 270 derajat mulai dari kiri bawah; merah di putaran atas */
+.dash-revs::before { background: conic-gradient(from 225deg, #a3e635 0, #facc15 200deg, #ef4444 250deg, transparent 0); opacity: 0.95; -webkit-mask: radial-gradient(closest-side, transparent 84%, #000 85%), conic-gradient(from 225deg, #000 calc(var(--revs, 0) * 2.7deg), rgba(0, 0, 0, 0.2) 0 270deg, transparent 0); -webkit-mask-composite: source-in; mask: radial-gradient(closest-side, transparent 84%, #000 85%), conic-gradient(from 225deg, #000 calc(var(--revs, 0) * 2.7deg), rgba(0, 0, 0, 0.2) 0 270deg, transparent 0); mask-composite: intersect; }
+.dash-speed::before { background: rgba(255, 255, 255, 0.2); }
+.dash-dial small { font-size: max(9px, 0.68em); font-weight: 600; color: var(--muted); }
+.dash-dial b { font-size: 1.75em; font-weight: 900; font-stretch: 112%; }
+.dash-dial i { font-style: normal; font-size: 0.95em; font-weight: 800; }
+.dash-revs b { color: var(--accent); }
+.dash-core { flex: 1; display: grid; grid-template-columns: 1fr 1fr; justify-items: center; align-items: center; gap: 0.2em; }
+.dash-gear { grid-column: 1 / -1; font-size: 3.4em; font-weight: 900; font-stretch: 125%; line-height: 0.95; }
+.dash-pill { padding: 0.1em 0.4em; border-radius: 4px; background: #262a33; color: var(--muted); font-size: max(9px, 0.66em); font-weight: 800; white-space: nowrap; }
+.dash-pill.active { background: #4ade80; color: var(--ink); }
+.dash-health { grid-column: 1 / -1; font-size: max(10px, 0.74em); font-weight: 800; color: #86efac; }
+.dash-health::before { content: ''; display: inline-block; width: 0.9em; height: 1em; margin-right: 0.35em; vertical-align: -0.12em; background: currentColor; clip-path: polygon(50% 0, 100% 18%, 92% 65%, 50% 100%, 8% 65%, 0 18%); }
+.dash-health[data-level='warn'] { color: #fbbf24; }
+.dash-health[data-level='bad'] { color: #f87171; }
+/* Pilihan ban memakai tempat yang sama, dan hanya tampil beberapa detik */
+body:has(.tyre-call:not(.hidden)) .dash { visibility: hidden; }
+
+/* Peta & kondisi mobil di bawah papan posisi */
+.live-track-widget { position: fixed; top: calc(8px + var(--sat) + var(--tower-h) + 6px); left: calc(10px + var(--sal)); width: var(--left-w); padding-right: 50px; display: flex; flex-direction: column; gap: 4px; overflow: hidden; z-index: 21; pointer-events: none; }
+.live-track-widget, .damage-map svg { max-height: calc(100dvh - 34px - var(--tower-h) - var(--left-controls) - var(--hint-h) - var(--sat) - var(--sab)); }
+.race-circuit { flex: none; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; text-shadow: 0 1px 3px #000, 0 0 6px #000; }
+.race-circuit .flag svg { width: 21px; height: 14px; }
+.race-circuit > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-rank-list { flex: none; max-height: 36px; overflow: hidden; display: flex; flex-wrap: wrap; gap: 3px; }
+.room-rank-list:empty { display: none; }
+.room-flag-chip { padding: 1px 5px; border-radius: 4px; font-size: 11px; font-weight: 800; color: #fff; background: #b45309; }
+.room-flag-chip.is-me { background: var(--accent); color: var(--ink); }
+#trackMinimapCanvas { display: block; flex: 0 1 auto; min-height: 0; width: 100%; height: auto; object-fit: contain; object-position: left top; }
+.damage-map { top: calc(8px + var(--sat) + var(--tower-h) + 6px); left: calc(10px + var(--sal) + var(--left-w) - 42px); right: auto; width: 42px; }
+@media (max-height: 400px) { .race-circuit:has(+ .room-rank-list:not(:empty)), body.manual-gears .race-circuit { display: none; } }
+
+/* Petunjuk tikungan: satu baris tepat di atas tombol setir, selebar kedua tombolnya */
+.turn-hint {
+  top: auto;
+  bottom: calc(14px + var(--sab) + var(--left-controls));
+  left: calc(10px + var(--sal));
+  transform: none;
+  width: var(--left-w);
+  height: var(--hint-h);
+  padding: 4px;
+  gap: 6px;
+  border-radius: 8px;
+}
+.turn-hint-arrow { flex: none; width: 28px; height: 28px; }
+.turn-hint-text { flex: 1; min-width: 0; flex-direction: column-reverse; text-align: center; line-height: 1.15; }
+.turn-hint-distance { min-height: 0; font-size: 14px; font-weight: 800; color: var(--paper); }
+.turn-hint-label { font-size: 11px; font-stretch: 88%; }
+.turn-hint-advice { align-self: stretch; display: grid; place-items: center; min-width: 66px; padding: 0 5px; font-size: 12px; font-stretch: 88%; }
+/* Layar sempit: anjuran dua kata dilipat supaya nama tikungan muat */
+@media (max-width: 780px) { .turn-hint-advice { min-width: 0; width: 58px; font-size: 11px; line-height: 1.15; white-space: normal; } }
+
+/* Lampu start menutup chip status sepenuhnya */
+.start-overlay { top: calc(58px + var(--sat)); }
+
+/* Spion kamera onboard */
+.rear-mirror { position: fixed; inset: 0; pointer-events: none; z-index: 21; }
+.side-mirror-frame { --gap: calc(10px + max(var(--side-w), var(--left-w)) + 8px); position: fixed; top: calc(8px + var(--sat)); width: calc(50vw - 95px - var(--gap) - 10px - max(var(--sal), var(--sar))); height: 52px; border: 2px solid rgba(255, 255, 255, 0.6); border-radius: 4px; }
+.side-mirror-frame.left { left: calc(var(--gap) + var(--sal)); }
+.side-mirror-frame.right { right: calc(var(--gap) + var(--sar)); }
+.mirror-track { display: none; }
+@media (max-width: 760px) {
+  .side-mirror-frame { top: calc(184px + var(--sat)); width: 84px; height: 36px; }
+  .side-mirror-frame.left { left: calc(216px + var(--sal)); }
+}
+@media (min-width: 1100px) {
+  .side-mirror-frame { max-width: 220px; height: 84px; }
+}
+
+/* Papan kualifikasi menggantikan papan posisi, peta, dan kondisi mobil */
+body.quali-board-on :is(.race-tower, .live-track-widget, .damage-map) { display: none; }
+body.quali-board-on .side-mirror-frame.left { left: calc(256px + var(--sal)); }
+@media (max-height: 370px) {
+  body.manual-gears .quali-board { padding: 2px 6px; }
+  body.manual-gears .quali-board li { line-height: 12px; }
+}
+
+/* Radio tim: di layar sentuh tempatnya dipakai tombol setir */
+.bottom-dock { left: calc(16px + var(--sal)); bottom: calc(14px + var(--sab)); transform: none; align-items: flex-start; max-width: min(340px, calc(50vw - 210px)); }
+.radio-banner { text-align: left; border-color: var(--line); }
+body.force-touch .bottom-dock { display: none; }
+@media (pointer: coarse), (max-width: 900px) {
+  .touch-controls { display: flex; }
+  .bottom-dock { display: none; }
+}
+/* Tanpa tombol sentuh panel instrumen tepat di tengah */
+@media (pointer: fine) and (min-width: 901px) {
+  body:not(.force-touch) .dash { --w: 400px; left: 50%; bottom: 18px; }
+  body:not(.force-touch) { --left-controls: 0px; --hint-h: 0px; --left-w: var(--side-w); }
+  body:not(.force-touch) .live-track-widget { width: 200px; padding-right: 0; }
+  body:not(.force-touch) .damage-map { left: calc(222px + var(--sal)); width: 50px; }
+  /* Petunjuk tikungan di celah antara papan posisi dan tombol jeda; jaraknya di tengah kotak, panah di kirinya */
+  body:not(.force-touch) .turn-hint {
+    --slot: calc(50vw - 121px - var(--sal) - var(--side-w));
+    top: calc(8px + var(--sat));
+    bottom: auto;
+    left: calc(18px + var(--sal) + var(--side-w));
+    width: clamp(88px, var(--slot), 116px);
+    height: auto;
+    display: grid;
+    grid-template-columns: 28px 1fr;
+    gap: 2px 4px;
+  }
+  body:not(.force-touch) .turn-hint-arrow { grid-area: 1 / 1; }
+  body:not(.force-touch) .turn-hint-text { display: contents; }
+  body:not(.force-touch) .turn-hint-distance { grid-area: 1 / 1 / 2 / -1; font-size: 15px; text-align: center; }
+  body:not(.force-touch) .turn-hint-label { grid-area: 2 / 1 / 3 / -1; font-stretch: 100%; text-align: center; }
+  body:not(.force-touch) .turn-hint-advice { grid-column: 1 / -1; min-width: 0; padding: 3px 2px; font-stretch: 100%; }
+  /* Spion atau papan kualifikasi memakai celah itu */
+  body:not(.force-touch):is(.quali-board-on, :has(.rear-mirror:not(.hidden))) .turn-hint { top: calc(100px + var(--sat)); }
+}
+
+/* Jeda */
+.pause-overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(6, 7, 10, 0.88); z-index: 42; }
+.pause-card { width: min(300px, 80vw); display: grid; gap: 10px; }
+.pause-card h2 { margin-bottom: 4px; font: italic 900 34px 'Archivo', sans-serif; font-stretch: 125%; text-align: center; text-transform: uppercase; }

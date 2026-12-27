@@ -8,6 +8,7 @@ import {
 } from '../../engine/RaceSimulation';
 import { t } from '../../core/i18n';
 import { F1_TEAMS } from '../../core/config';
+import { lapTimeText } from './QualiBoard';
 
 const TYRE_BADGE_CLASS: Record<TyreCompound, string> = {
   S: 'tyre-s',
@@ -107,7 +108,8 @@ export class RaceHud {
   }
 
   public render(): void {
-    const standings = this.sim.getStandings();
+    const quali = this.sim.racePhase === 'formation' && this.sim.qualiLaps > 0;
+    const standings = this.sim.liveStandings();
     const leader = standings[0];
     // Pemimpin yang sudah finis masih berjalan; jarak dihitung sampai garis finis saja
     const leaderProgress = leader.finishedAt ? Math.min(leader.totalProgress, this.sim.totalLaps) : leader.totalProgress;
@@ -121,10 +123,10 @@ export class RaceHud {
           d.finishedAt && leader.finishedAt
             ? (d.finishedAt - leader.finishedAt) / 1000
             : Math.max(0, (leaderProgress - d.totalProgress) * 82);
-        const gapSec = idx === 0 ? 'Leader' : `+${gap.toFixed(1)}s`;
+        const gapSec = quali ? lapTimeText(d.qualiMs) : idx === 0 ? 'Leader' : `+${gap.toFixed(1)}s`;
         const rowClass = d.isPlayer ? 'timing-row player-row' : 'timing-row';
         return `<div class="${rowClass}">
-          <span class="t-pos">${idx + 1}</span>
+          <span class="t-pos">${this.sim.livePosition(d) ?? '-'}</span>
           <span class="t-code">${d.code}</span>
           <span class="tyre-dot ${TYRE_BADGE_CLASS[d.tyreCompound]}">${d.tyreCompound}</span>
           <span class="t-gap">${d.pitState !== 'track' ? 'PIT' : gapSec}</span>
@@ -211,7 +213,7 @@ export class RaceHud {
   }
 
   private renderDriverCard(d: DriverState): string {
-    const pos = this.sim.getStandings().findIndex((x) => x.id === d.id) + 1;
+    const pos = this.sim.livePosition(d) ?? '-';
     const tempStatus = d.tyreTemp > 104 ? 'HOT' : d.tyreTemp < 76 ? 'COLD' : 'IDEAL';
     // "Box" = istilah radio F1 untuk pit stop; di UI ditulis "Masuk Pit" supaya jelas
     const mustPit = RaceSimulation.mustPit(d) || this.sim.weatherTyre(d) !== null;

@@ -5,7 +5,7 @@ import { RaceSimulation } from '../src/engine/RaceSimulation';
 import { RADIO_LINES, RadioKey, RadioState, radioCues, radioState, TeamRadio } from '../src/features/radio/TeamRadio';
 
 const base: RadioState = {
-  phase: 'racing', stage: null, position: 8, penaltySec: 0, offences: 0, serving: false, lap: 2, totalLaps: 5, pitState: 'track', boxRequested: false, mustPit: false, tyresGone: false,
+  phase: 'racing', stage: null, qualiLap: 0, qualiDone: false, onPole: false, position: 8, penaltySec: 0, offences: 0, serving: false, lap: 2, totalLaps: 5, pitState: 'track', boxRequested: false, mustPit: false, tyresGone: false,
   owesStop: false, tyresLow: false, integrityPct: 100, metersToPit: 3000, offTrack: false, safetyCar: false, raining: false,
   tyreCall: null, tyreChosen: true, broken: [], replace: [],
 };
@@ -21,7 +21,7 @@ test('Radio tim: tiap pesan punya teks dan rekaman dalam dua bahasa', () => {
 });
 
 test('Radio tim: pesan mengikuti kejadian balapan', () => {
-  assert.deepEqual(cues({ phase: 'formation', stage: 'practice' }, { stage: 'formation' }), ['formation']);
+  assert.deepEqual(cues({ phase: 'formation', stage: 'quali' }, { stage: 'formation' }), ['formation']);
   assert.deepEqual(cues({ phase: 'formation', stage: 'formation' }, { stage: 'grid' }), ['grid']);
   assert.deepEqual(cues({ phase: 'countdown' }, { phase: 'racing' }), ['go']);
   assert.deepEqual(cues({}, { boxRequested: true }), ['box']);
@@ -47,6 +47,26 @@ test('Radio tim: pesan mengikuti kejadian balapan', () => {
   assert.deepEqual(cues({}, { broken: ['fix_front_wing'], replace: ['fix_front_wing'] }), ['fix_front_wing']);
   assert.deepEqual(cues({ boxRequested: true, replace: ['fix_floor'] }, { pitState: 'pit_in' }), ['pit_lane', 'fix_floor'], 'bukan "mobil masih bagus"');
   assert.deepEqual(cues({ pitState: 'pit_box', replace: ['fix_floor'] }, { pitState: 'pit_out', replace: [] }), ['parts_done']);
+});
+
+test('Radio tim: pesan kualifikasi', () => {
+  const quali = { phase: 'formation', stage: 'quali' } as const;
+  assert.deepEqual(cues({ phase: 'formation' }, { stage: 'quali' }), ['radio_check', 'quali_start']);
+  assert.deepEqual(cues(quali, { qualiLap: 1 }), ['quali_push']);
+  assert.deepEqual(cues({ ...quali, qualiLap: 1 }, { qualiLap: 2 }), [], 'hanya di lap berwaktu pertama');
+  assert.deepEqual(cues({ ...quali, qualiLap: 1 }, { qualiDone: true }), ['quali_done']);
+  assert.deepEqual(cues({ ...quali, qualiLap: 1, qualiDone: true }, { onPole: true }), ['quali_pole']);
+  assert.deepEqual(cues({ ...quali, qualiLap: 1 }, { qualiDone: true, onPole: true }), ['quali_pole'], 'pemain finis paling akhir');
+});
+
+test('Radio tim: pembukaan kualifikasi tetap terdengar pada pembaruan pertama', () => {
+  const quali = { phase: 'formation', stage: 'quali' } as const;
+  const a = radio();
+  a.run({ ...quali, pitState: 'pit_box' }, 10);
+  assert.deepEqual(a.said, ['radio_check', 'quali_start']);
+  const b = radio();
+  b.run({ ...quali, qualiLap: 1 }, 10);
+  assert.deepEqual(b.said, [], 'masuk di tengah kualifikasi');
 });
 
 test('Radio tim: penalti menabrak', () => {
@@ -122,7 +142,7 @@ test('Radio tim: keadaan dibaca dari simulasi', () => {
   const sim = new RaceSimulation();
   sim.startIntroCountdown(10, true, 3);
   const d = sim.drivers[0];
-  assert.deepEqual([radioState(sim, d, false).stage, radioState(sim, d, false).phase], ['practice', 'formation']);
+  assert.deepEqual([radioState(sim, d, false).stage, radioState(sim, d, false).phase], ['quali', 'formation']);
   sim.racePhase = 'racing';
   d.lap = sim.totalLaps - 1;
   assert.equal(radioState(sim, d, false).owesStop, true);

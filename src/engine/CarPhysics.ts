@@ -76,7 +76,7 @@ const PACEJKA_C_LONG = 1.65;
 
 // Powertrain
 export const MAX_RPM = 15000;
-const IDLE_RPM = 4500;
+export const IDLE_RPM = 4500;
 /** Kecepatan (km/h) tiap gigi pada MAX_RPM. */
 const GEAR_REDLINE_KMH = [0, 105, 145, 185, 225, 262, 295, 325, 355];
 const UPSHIFT_FIRST_RPM = 11800;
@@ -299,7 +299,7 @@ export function autoGearFor(speedKmh: number): number {
   return g;
 }
 
-const rpmAt = (speedKmh: number, gear: number): number => (speedKmh / GEAR_REDLINE_KMH[gear]) * MAX_RPM;
+export const rpmAt = (speedKmh: number, gear: number): number => (speedKmh / GEAR_REDLINE_KMH[gear]) * MAX_RPM;
 
 /** Pengali tenaga supaya laju puncak mobil = `topKmh`: di laju puncak tenaga sebanding v³. */
 export const teamPowerFactor = (topKmh: number): number => (topKmh / BASE_TOP_KMH) ** 3;

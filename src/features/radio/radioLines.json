@@ -1,6 +1,10 @@
 {
-  "radio_check": { "en": "Radio check, loud and clear. Practice session, three laps. Learn the track.", "id": "Cek radio, suaramu jelas. Sesi latihan, tiga lap. Kenali lintasannya." },
-  "formation": { "en": "Practice done. Formation lap now. Get heat into the tyres and brakes.", "id": "Latihan selesai. Sekarang lap formasi. Panaskan ban dan rem." },
+  "radio_check": { "en": "Radio check, loud and clear.", "id": "Cek radio, suaramu jelas." },
+  "quali_start": { "en": "Qualifying. Out lap first, then push.", "id": "Kualifikasi. Satu lap keluar pit dulu, lalu gas penuh." },
+  "quali_push": { "en": "Timed lap starts now. Push, push!", "id": "Lap berwaktu dimulai. Gas penuh!" },
+  "quali_done": { "en": "Lap time is in. Good job. Bring it home.", "id": "Waktu lap tercatat. Bagus, pelankan mobilnya." },
+  "quali_pole": { "en": "P1! You are on pole!", "id": "P satu! Kamu start paling depan!" },
+  "formation": { "en": "Warm-up lap now. Get heat into the tyres and brakes.", "id": "Sekarang lap pemanasan. Panaskan ban dan rem." },
   "grid": { "en": "Okay, we are taking you to your grid slot. Watch the lights.", "id": "Oke, mobil kami arahkan ke posisi grid. Perhatikan lampu start." },
   "go": { "en": "Lights out! Go, go, go!", "id": "Lampu padam! Gas, gas, gas!" },
   "box": { "en": "Box, box. Box, box. Pit this lap.", "id": "Box, box. Box, box. Masuk pit lap ini." },

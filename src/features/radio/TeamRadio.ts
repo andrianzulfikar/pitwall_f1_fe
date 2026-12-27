@@ -11,6 +11,10 @@ export const RADIO_LINES: Record<RadioKey, { en: string; id: string }> = lines;
 export interface RadioState {
   phase: RaceSimulation['racePhase'];
   stage: WarmupStage | null;
+  /** Lap kualifikasi (0 = keluar pit), sudah selesai, dan sudah ditutup dengan mobil ini tercepat. */
+  qualiLap: number;
+  qualiDone: boolean;
+  onPole: boolean;
   position: number;
   /** Penalti yang belum dijalani; setelah garis finis hasilnya menunggu waktu ini habis. */
   penaltySec: number;
@@ -63,7 +67,7 @@ const GAP_SEC = 4;
 const READ_SEC = 2.5;
 
 /** Pesan penting: memotong antrean dan tidak terkena jeda. */
-const URGENT = new Set<RadioKey>(['formation', 'grid', 'go', 'box', 'stay_out', 'pit_lane', 'pit_go', 'damage', 'tyres_gone', 'owe_stop', 'missed_pit', 'last_lap', 'win', 'podium', 'finish', 'safety_car', 'rain_inter', 'rain_wet', 'dry_slick', 'tyre_ok', 'tyre_pick', 'parts_done', ...PART_KEYS, ...PENALTY_KEYS]);
+const URGENT = new Set<RadioKey>(['radio_check', 'quali_start', 'quali_push', 'quali_done', 'quali_pole', 'formation', 'grid', 'go', 'box', 'stay_out', 'pit_lane', 'pit_go', 'damage', 'tyres_gone', 'owe_stop', 'missed_pit', 'last_lap', 'win', 'podium', 'finish', 'safety_car', 'rain_inter', 'rain_wet', 'dry_slick', 'tyre_ok', 'tyre_pick', 'parts_done', ...PART_KEYS, ...PENALTY_KEYS]);
 
 /** Selama mobil dibawa ke pit atau sedang diservis hanya pesan ini yang relevan. */
 const PIT_KEYS = new Set<RadioKey>(['box', 'owe_stop', 'damage', 'tyres_gone', 'missed_pit', 'pit_lane', 'car_ok', 'pit_go', 'win', 'podium', 'finish', 'tyre_ok', 'tyre_pick', 'parts_done', ...PART_KEYS, ...PENALTY_KEYS]);
@@ -75,6 +79,9 @@ export function radioState(sim: RaceSimulation, d: DriverState, offTrack: boolea
   return {
     phase: sim.racePhase,
     stage: sim.warmupStage(d),
+    qualiLap: sim.qualiLap(d),
+    qualiDone: sim.qualiLaps > 0 && sim.qualiDone(d),
+    onPole: sim.qualiClosed && d.qualiMs !== undefined && sim.qualiStandings()[0] === d,
     position: sim.getStandings().indexOf(d) + 1,
     penaltySec: d.penaltySec ?? 0,
     offences: d.offences ?? 0,
@@ -102,7 +109,12 @@ export function radioState(sim: RaceSimulation, d: DriverState, offTrack: boolea
 /** Pesan untuk perubahan dari `a` ke `b`, yang terpenting lebih dulu. Posisi ditangani terpisah (perlu menunggu mantap). */
 export function radioCues(a: RadioState, b: RadioState): RadioKey[] {
   const out: RadioKey[] = [];
-  if (b.stage === 'practice' && a.stage !== 'practice') out.push('radio_check');
+  if (b.stage === 'quali' && a.stage !== 'quali') out.push('radio_check', 'quali_start');
+  if (b.stage === 'quali' && a.stage === 'quali') {
+    if (b.onPole && !a.onPole) out.push('quali_pole');
+    else if (b.qualiDone && !a.qualiDone) out.push('quali_done');
+    if (b.qualiLap === 1 && a.qualiLap === 0) out.push('quali_push');
+  }
   if (b.stage === 'formation' && a.stage !== 'formation') out.push('formation');
   if (b.stage === 'grid' && a.stage !== 'grid') out.push('grid');
   if (b.phase === 'racing' && a.phase === 'countdown') out.push('go');
@@ -168,7 +180,9 @@ export class TeamRadio {
     this.now += dt;
     if (!this.prev || driverId !== this.driverId) {
       this.driverId = driverId;
-      this.prev = state;
+      // Balapan pertama atau ganti tim: pembaruan pertama sudah di teluk pit, pesan pembukanya tetap perlu diucapkan
+      const opening = state.stage === 'quali' && state.pitState === 'pit_box';
+      this.prev = opening ? { ...state, stage: null } : state;
       this.queue = [];
       this.knownPosition = 0;
       return;

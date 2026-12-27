@@ -8,6 +8,7 @@ test('Chip status: tiap tahap punya teks utuh', () => {
   setLang('id');
   const sim = new RaceSimulation();
   sim.manualDriveEnabled = false;
+  sim.startIntroCountdown(10, true, 3);
   const me = sim.drivers[0];
   const seen: string[] = [];
   const chip = () => {
@@ -16,13 +17,19 @@ test('Chip status: tiap tahap punya teks utuh', () => {
     return `${kind}:${text}`;
   };
 
-  sim.startIntroCountdown(10, true, 3);
+  assert.equal(chip(), 'pit:PIT EXIT');
+  me.pitState = 'track';
+  assert.equal(chip(), 'formation:OUT LAP');
   me.totalProgress = 0;
-  assert.equal(chip(), 'formation:PRACTICE LAP 1/3');
+  assert.equal(chip(), 'formation:QUALIFYING LAP 1/3');
   me.totalProgress = 2.4;
-  assert.equal(chip(), 'formation:PRACTICE LAP 3/3');
+  assert.equal(chip(), 'formation:QUALIFYING LAP 3/3');
   me.totalProgress = 3.1;
-  assert.equal(chip(), 'formation:FORMATION LAP');
+  assert.equal(chip(), 'wait:MENUNGGU 19 PEMBALAP');
+  sim.applyQuali(sim.drivers.map((d) => d.id * 1000));
+  assert.equal(chip(), 'formation:KUALIFIKASI SELESAI');
+  for (let t = 0; t < 3; t += 0.05) sim.step(0.05);
+  assert.equal(chip(), 'formation:WARM-UP LAP');
   me.formationAt = 1;
   me.gridSlot = 4;
   assert.equal(chip(), 'formation:GRID P5');

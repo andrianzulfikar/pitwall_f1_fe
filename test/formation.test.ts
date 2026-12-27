@@ -101,7 +101,7 @@ test('Chip status: isi dan prioritas', () => {
   const sim = newSim();
   const me = sim.drivers[0];
   const chip = () => chipContent(sim, me, true).text;
-  assert.equal(chip(), 'FORMATION LAP');
+  assert.equal(chip(), 'WARM-UP LAP');
   me.formationAt = 1;
   me.gridSlot = 1;
   assert.equal(chip(), 'GRID P2');
@@ -215,6 +215,26 @@ test('Online: urutan AI beda di tiap layar, tapi grid dan hitung mundurnya sama'
   assert.deepEqual(gridSlots(b.sim), gridSlots(a.sim));
   await play([a.sim, b.sim], () => false, 2);
   assert.ok(Math.abs(timer(a.sim) - timer(b.sim)) < 0.4, `${timer(a.sim)} vs ${timer(b.sim)}`);
+});
+
+test('Online: waktu kualifikasi AI beda di tiap layar, tapi hasil dan gridnya sama dengan milik host', async (t) => {
+  const { rows, join, play } = relay(t);
+  const make = (factor: number) => {
+    const sim = newSim(false);
+    sim.worldTrackLengthMeters = 2400;
+    sim.startIntroCountdown(10, true, 1);
+    sim.drivers.forEach((d) => (d.ersBattery = 5 * factor * (d.id % 7)));
+    return sim;
+  };
+  const a = await join('host', 1, make(1));
+  const b = await join('zz', 3, make(2));
+  await play([a.sim, b.sim], () => a.sim.qualiClosed && b.sim.qualiClosed);
+  await play([a.sim, b.sim], () => false, 1);
+  assert.deepEqual(b.sim.qualiResult(), a.sim.qualiResult());
+  assert.equal(a.sim.drivers[2].qualiMs, rows.get('zz')!.qualiMs, 'waktu pemain lain dari layarnya sendiri');
+  await play([a.sim, b.sim], () => a.sim.racePhase === 'countdown' && b.sim.racePhase === 'countdown');
+  assert.deepEqual(b.sim.gridOrder, a.sim.gridOrder);
+  assert.deepEqual(a.sim.qualiStandings().map((d) => d.id), a.sim.gridOrder);
 });
 
 test('Online: menunggu pemain lain menyelesaikan lap formasinya', async (t) => {
