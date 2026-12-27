@@ -9,9 +9,11 @@ import { installGlobalErrorHandlers, logger } from './core/logger';
 import { CircuitId } from './engine/circuits';
 import { DriverState, ErsMode, PaceMode, RaceSimulation, TyreCompound, Weather } from './engine/RaceSimulation';
 import { autoGearFor, buttonBrake, IDLE_RPM, rpmAt } from './engine/CarPhysics';
+import { AutoQuality, parseGraphicsChoice } from './engine/AutoQuality';
 import { SceneManager } from './engine/SceneManager';
 import { createDamageMap } from './features/hud/DamageMap';
 import { createDashCluster } from './features/hud/DashCluster';
+import { bindSteerSlider } from './features/hud/steerSlider';
 import { LapClock } from './features/hud/LapClock';
 import { chipContent, createRaceChip } from './features/hud/RaceChip';
 import { RaceHud } from './features/hud/RaceHud';
@@ -34,7 +36,11 @@ const QUALI_STORAGE_KEY = 'pitwall_quali_laps';
 const AI_STORAGE_KEY = 'pitwall_ai_level';
 const TIME_STORAGE_KEY = 'pitwall_time_of_day';
 const GUIDE_STORAGE_KEY = 'pitwall_drive_guide';
-const CAMERA_ORDER: CameraPreset[] = ['line', 'wide', 'follow', 'onboard', 'cockpit', 'chase', 'pit', 'paddock', 'circuit'];
+const STEER_STORAGE_KEY = 'pitwall_steering';
+const GRAPHICS_STORAGE_KEY = 'pitwall_graphics';
+const GRAPHICS_LEVEL_STORAGE_KEY = 'pitwall_graphics_level';
+const GRAPHICS_LOW_MEMORY_KEY = 'pitwall_graphics_low_memory';
+const CAMERA_ORDER: CameraPreset[] = ['line', 'wide', 'follow', 'helmet', 'onboard', 'cockpit', 'chase', 'pit', 'paddock', 'circuit'];
 /** Manual dimatikan otomatis di jalan pit atau saat rusak berat; dinyalakan lagi setelah keluar pit. */
 let autoPitManualOff = false;
 const PACE_ORDER: PaceMode[] = ['save', 'balanced', 'push'];
@@ -81,6 +87,8 @@ const driveInput = {
   kbBrake: false,
   touchLeft: false,
   touchRight: false,
+  /** Setir geser, -1..1. */
+  touchSteer: 0,
   touchGas: false,
   touchBrake: false,
   gpSteer: 0,
@@ -313,10 +321,19 @@ function updateDamageHud(): void {
   if (!online && sim.speedMultiplier > 0) pauseOverlay.classList.add('hidden');
 }
 
+const graphicsChoice = parseGraphicsChoice(localStorage.getItem(GRAPHICS_STORAGE_KEY));
+const learnedLevel = localStorage.getItem(GRAPHICS_LEVEL_STORAGE_KEY);
+// HP mulai dari Sedang yang diringankan, komputer dari Sedang penuh; setelah balapan pertama memakai hasil terakhir
+const autoQuality = new AutoQuality(
+  graphicsChoice,
+  learnedLevel === null ? null : Number(learnedLevel),
+  window.matchMedia('(pointer: coarse)').matches,
+  localStorage.getItem(GRAPHICS_LOW_MEMORY_KEY) !== null
+);
 sceneManager = new SceneManager(
   canvas,
   sim,
-  'balanced',
+  autoQuality,
   ({ fps, drawCalls }) => {
     fpsBadge.textContent = `${fps} FPS`;
     drawCallBadge.textContent = `${drawCalls} DC`;
@@ -328,7 +345,7 @@ sceneManager = new SceneManager(
   (dt) => {
     gamepad.poll(dt);
     const kbSteer = (driveInput.kbRight || driveInput.touchRight ? 1 : 0) - (driveInput.kbLeft || driveInput.touchLeft ? 1 : 0);
-    const steer = kbSteer !== 0 ? kbSteer : driveInput.gpSteer;
+    const steer = kbSteer || driveInput.touchSteer || driveInput.gpSteer;
     const speedMs = (sim.drivers.find((d) => d.id === hud.selectedDriverId)?.speedKmh ?? 0) / 3.6;
     const throttle = driveInput.kbGas || driveInput.touchGas ? sim.buttonThrottle(steer, speedMs) : driveInput.gpGas;
     // Tombol rem hanya 0/1: tekanan pedalnya diatur seperti kaki pembalap supaya ban depan masih bisa belok
@@ -447,7 +464,6 @@ sceneManager.onContextLost = (lost) => {
   glReloadBtn.classList.add('hidden');
   // Biasanya kembali dalam 1-2 detik; kalau tidak, pemain diberi jalan keluar
   if (lost) glReloadTimer = window.setTimeout(() => glReloadBtn.classList.remove('hidden'), 5000);
-  else qualitySelect.value = 'ultra-light';
 };
 glReloadBtn.addEventListener('click', () => {
   // Balapan online: masuk lagi ke room yang sama
@@ -483,6 +499,23 @@ function setPauseMenu(on: boolean): void {
   else if (wasOpen) document.getElementById('pauseBtn')!.focus();
 }
 
+const portraitPhone = window.matchMedia('(pointer: coarse) and (orientation: portrait)');
+let heldByRotation = false;
+/** Selama layar "putar HP" menutupi balapan lokal, balapan ditahan; berjalan lagi begitu HP mendatar. */
+function syncRotationHold(): void {
+  const covered = portraitPhone.matches && !home.isOpen && !mp.isInRace();
+  if (covered && sim.speedMultiplier > 0) {
+    lastActiveSpeed = sim.speedMultiplier;
+    sim.speedMultiplier = 0;
+    heldByRotation = true;
+  } else if (!covered && heldByRotation) {
+    heldByRotation = false;
+    if (!home.isOpen) sim.speedMultiplier = lastActiveSpeed;
+  }
+  hud.syncSpeedButtons();
+}
+portraitPhone.addEventListener('change', syncRotationHold);
+
 const onlineLobbyOverlay = document.getElementById('onlineLobbyOverlay')!;
 const inviteToast = document.getElementById('inviteToast')!;
 
@@ -513,7 +546,8 @@ function enterRaceView(): void {
   home.close();
   setPauseMenu(false);
   sim.speedMultiplier = 1;
-  hud.syncSpeedButtons();
+  heldByRotation = false;
+  syncRotationHold();
 }
 
 async function joinLiveRace(mode: 'player' | 'spectator', opts?: ConnectRoomOptions): Promise<string | null> {
@@ -568,7 +602,7 @@ const onlineLobby = new OnlineLobby(onlineLobbyOverlay, inviteToast, mp, {
     // Jumlah lap mengikuti pilihan host room
     sim.setTotalLaps(totalLaps);
     prepareCar();
-    setCameraByPreset('chase');
+    setCameraByPreset('helmet');
     netBadge.textContent = `Room ${roomCode} (1 Online)`;
     netBadge.classList.add('gamepad-on');
     mp.startHttpRaceSync(
@@ -681,11 +715,11 @@ for (const id of ['homeBtn', 'pauseHomeBtn', 'finishHomeBtn']) document.getEleme
 document.getElementById('pauseBtn')!.addEventListener('click', () => setPauseMenu(true));
 document.getElementById('resumeBtn')!.addEventListener('click', () => setPauseMenu(false));
 
-/** Single player selalu diawali kualifikasi dan lap formasi, dengan kamera kejar seperti balapan online. */
+/** Single player selalu diawali kualifikasi dan lap formasi, dengan kamera belakang helm seperti balapan online. */
 function startSingleRace(): void {
   sim.startIntroCountdown(10, true, savedQualiLaps());
   prepareCar();
-  setCameraByPreset('chase');
+  setCameraByPreset('helmet');
 }
 
 /** Mulai dari menu awal dengan pilihan yang tampil di sana. */
@@ -695,6 +729,7 @@ function startFromMenu(): void {
   garage.setWeather(menuWeatherSelect.value as Weather);
   sim.setWeather(menuWeatherSelect.value as Weather);
   (document.activeElement as HTMLElement | null)?.blur();
+  if (portraitPhone.matches) void enterLandscapeFullscreen();
   startSingleRace();
   enterRaceView();
   hud.render();
@@ -760,8 +795,20 @@ document.getElementById('loadBtn')!.addEventListener('click', () => {
   logger.info('Race state loaded from localStorage');
 });
 
+const qualityBadge = document.getElementById('qualityBadge')!;
+const QUALITY_LABEL: Record<QualityPreset, string> = { high: 'Tinggi', balanced: 'Sedang', 'ultra-light': 'Rendah' };
+qualitySelect.value = graphicsChoice;
+qualityBadge.textContent = QUALITY_LABEL[sceneManager.activeQuality];
+sceneManager.onQuality = (preset, level) => {
+  qualityBadge.textContent = QUALITY_LABEL[preset];
+  localStorage.setItem(GRAPHICS_LEVEL_STORAGE_KEY, String(level));
+  if (autoQuality.lowMemory) localStorage.setItem(GRAPHICS_LOW_MEMORY_KEY, '1');
+  else localStorage.removeItem(GRAPHICS_LOW_MEMORY_KEY);
+};
 qualitySelect.addEventListener('change', () => {
-  sceneManager.setQuality(qualitySelect.value as QualityPreset);
+  const choice = parseGraphicsChoice(qualitySelect.value);
+  localStorage.setItem(GRAPHICS_STORAGE_KEY, choice);
+  sceneManager.setGraphics(choice);
 });
 
 circuitSelect.addEventListener('change', () => {
@@ -952,6 +999,19 @@ function bindHoldButton(id: string, key: 'touchLeft' | 'touchRight' | 'touchGas'
 
 bindHoldButton('touchSteerLeftBtn', 'touchLeft');
 bindHoldButton('touchSteerRightBtn', 'touchRight');
+bindSteerSlider(document.getElementById('steerSlider')!, (steer) => (driveInput.touchSteer = steer));
+const steerModeBtn = document.getElementById('steerModeBtn')!;
+let steerBySlider = localStorage.getItem(STEER_STORAGE_KEY) === 'slider';
+function syncSteerMode(): void {
+  document.body.classList.toggle('steer-by-slider', steerBySlider);
+  steerModeBtn.textContent = steerBySlider ? 'Setir: Geser' : 'Setir: Tombol';
+}
+steerModeBtn.addEventListener('click', () => {
+  steerBySlider = !steerBySlider;
+  localStorage.setItem(STEER_STORAGE_KEY, steerBySlider ? 'slider' : 'buttons');
+  syncSteerMode();
+});
+syncSteerMode();
 bindHoldButton('touchGasBtn', 'touchGas');
 bindHoldButton('touchBrakeBtn', 'touchBrake');
 

@@ -6,7 +6,12 @@ import { MAX_RPM } from './CarPhysics';
 /** Mata pembalap dalam koordinat mobil (hidung di -z) dan tunduknya pandangan (rad). */
 export const COCKPIT_EYE: V3 = [0, 0.86, 0.15];
 export const COCKPIT_PITCH_RAD = -0.075;
-/** Kaca spion kanan: x dalam, x luar, y bawah, y atas, z. Yang kiri dicermin. */
+/** Kamera di atas airbox, melihat ke bawah lewat helm dan halo. */
+export const HELMET_EYE: V3 = [0, 1.4, 0.56];
+export const HELMET_PITCH_RAD = -0.17;
+/** Kaca spion kanan: x dalam, x luar, y bawah, y atas, z. Yang kiri dicermin.
+ * Untuk kamera helm letaknya di spion bodi (CarModel), tetapi lebih besar supaya mobil di belakang terbaca di HP. */
+export const HELMET_MIRROR = { x0: 0.49, x1: 0.75, y0: 0.81, y1: 0.945, z: -0.53 };
 export const COCKPIT_MIRROR = { x0: 0.375, x1: 0.585, y0: 0.755, y1: 0.835, z: -0.6 };
 
 const CARBON = 0x1c222d;
@@ -23,6 +28,8 @@ const SCREEN_H = 200;
 const LED_COUNT = 15;
 const LED_START_RPM = 8500;
 
+const mirrorHousing = (m: typeof HELMET_MIRROR) => box(m.x0 - 0.012, m.x1 + 0.012, m.y0 - 0.012, m.y1 + 0.012, m.z - 0.07, m.z);
+
 /** Bagian berwarna tim (memakai material livery mobil itu sendiri, jadi ikut warna dan kerusakan). */
 function shellGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
@@ -35,7 +42,7 @@ function shellGeometry(): THREE.BufferGeometry {
     ...bothSides(paintUv(slab((sx, sy, sz) => [sx ? 0.43 : 0.33, sy ? lerp(0.7, 0.755, sz) : 0.45, sz ? 0.5 : -0.75]), 'primary')),
     ...bothSides(paintUv(slab((sx, sy, sz) => [sx ? lerp(0.62, 0.8, sz) : 0.42, sy ? (sx ? 0.55 : lerp(0.67, 0.72, sz)) : 0.3, sz ? 0.5 : -0.7]), 'primary')),
     // Rumah kaca spion
-    ...bothSides(paintUv(box(COCKPIT_MIRROR.x0 - 0.012, COCKPIT_MIRROR.x1 + 0.012, COCKPIT_MIRROR.y0 - 0.012, COCKPIT_MIRROR.y1 + 0.012, COCKPIT_MIRROR.z - 0.07, COCKPIT_MIRROR.z), 'dark')),
+    ...bothSides(paintUv(mirrorHousing(COCKPIT_MIRROR), 'dark')),
   ]);
 }
 
@@ -93,7 +100,8 @@ function wheelGeometry(): THREE.BufferGeometry {
 
 /** Geometri murni (tanpa DOM) supaya bisa diuji di node. */
 export function buildCockpitGeometries() {
-  return { shell: shellGeometry(), frame: frameGeometry(), wheel: wheelGeometry() };
+  const helmetMirrors = mergeGeometries(bothSides(paintUv(mirrorHousing(HELMET_MIRROR), 'primary')));
+  return { shell: shellGeometry(), frame: frameGeometry(), wheel: wheelGeometry(), helmetMirrors };
 }
 
 export interface DashData {
@@ -109,6 +117,8 @@ export class Cockpit {
   private readonly geometries = buildCockpitGeometries();
   private readonly darkMat = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 25, specular: 0x222222 });
   private readonly shell: THREE.Mesh;
+  private readonly frame: THREE.Mesh;
+  private readonly helmetMirrors: THREE.Mesh;
   private readonly wheel = new THREE.Group();
   private readonly screen: THREE.CanvasTexture;
   private readonly ctx: CanvasRenderingContext2D;
@@ -135,11 +145,16 @@ export class Cockpit {
     mount.position.set(...WHEEL_POS);
     mount.rotation.x = WHEEL_TILT_RAD;
     mount.add(this.wheel);
-    this.group.add(this.shell, new THREE.Mesh(this.geometries.frame, this.darkMat), mount);
+    this.frame = new THREE.Mesh(this.geometries.frame, this.darkMat);
+    this.helmetMirrors = new THREE.Mesh(this.geometries.helmetMirrors, this.darkMat);
+    this.group.add(this.shell, this.frame, this.helmetMirrors, mount);
   }
 
-  public attach(car: THREE.Group): void {
-    this.shell.material = car.userData.bodyMat as THREE.Material;
+  /** `wheelOnly`: bodi mobil tetap digambar, jadi hanya roda kemudi, layarnya, dan rumah spion yang dipasang. */
+  public attach(car: THREE.Group, wheelOnly: boolean): void {
+    this.shell.visible = this.frame.visible = !wheelOnly;
+    this.helmetMirrors.visible = wheelOnly;
+    this.shell.material = this.helmetMirrors.material = car.userData.bodyMat as THREE.Material;
     car.add(this.group);
   }
 

@@ -19,16 +19,14 @@ const CAR_YAW = 2.3;
 const CAM_DIST = 9.2;
 const CAM_HEIGHT = 2.2;
 const LOOK_Y = 0.6;
-/** Sudut pandang mendatar tetap, supaya mobil tidak terpotong di layar yang lebih sempit. */
-const H_HALF_TAN = 0.6;
 const MIN_FOV = 28;
 const SWAY_RAD = THREE.MathUtils.degToRad(12);
 const SWAY_PERIOD_S = 24;
 const PANEL_MAX = 0.6;
 const PANEL_EASE = 6;
-/** Tanpa panel, mobil di 52% lebar & 55% tinggi: kiri dipakai menu, kanan bawah tombol besar. */
-const HOME_X = 0.52;
-const HOME_Y = 0.55;
+/** Letak mobil di layar tanpa panel: mendatar di kanan menu, tegak di atas tombol dan dilihat lebih dari samping. */
+const WIDE_VIEW = { x: 0.67, y: 0.45, halfTan: 0.6, yaw: 0 };
+const TALL_VIEW = { x: 0.5, y: 0.3, halfTan: 0.36, yaw: 0.5 };
 /** Lebar bebas di bawah ini membuat mobil ikut dikecilkan. */
 const FULL_SIZE_FREE = 0.55;
 /** Lantai tembus sebagian: mobil cermin di bawahnya jadi pantulan. */
@@ -289,7 +287,7 @@ export class Showroom {
     this.removeCar();
     this.carKey = key;
     const team = F1_TEAMS[Math.floor((driverId - 1) / 2)];
-    const car = createF1Car(liveryFor(driverId - 1, team.color, team.roofColor), carNumber, tyreColor, this.carDisposables);
+    const car = createF1Car(liveryFor(driverId - 1, team.color, team.roofColor), carNumber, tyreColor, this.carDisposables, 1024);
     // userData berisi objek three.js yang tidak boleh ikut diserialisasi clone()
     car.userData = {};
     car.rotation.y = CAR_YAW;
@@ -309,7 +307,7 @@ export class Showroom {
     this.width = Math.max(1, w);
     this.height = Math.max(1, h);
     this.camera.aspect = this.width / this.height;
-    this.camera.fov = Math.max(MIN_FOV, THREE.MathUtils.radToDeg(2 * Math.atan(H_HALF_TAN / this.camera.aspect)));
+    this.camera.fov = Math.max(MIN_FOV, THREE.MathUtils.radToDeg(2 * Math.atan(this.view.halfTan / this.camera.aspect)));
     this.place();
   }
 
@@ -322,14 +320,19 @@ export class Showroom {
     this.place();
   }
 
+  /** Sudut pandang mendatar tetap, supaya mobil tidak terpotong di layar yang lebih sempit. */
+  private get view() {
+    return this.height > this.width ? TALL_VIEW : WIDE_VIEW;
+  }
+
   private place(): void {
-    const yaw = Math.sin((this.time / SWAY_PERIOD_S) * Math.PI * 2) * SWAY_RAD;
+    const yaw = this.view.yaw + Math.sin((this.time / SWAY_PERIOD_S) * Math.PI * 2) * SWAY_RAD;
     this.camera.position.set(Math.sin(yaw) * CAM_DIST, CAM_HEIGHT, Math.cos(yaw) * CAM_DIST);
     this.camera.lookAt(0, LOOK_Y, 0);
     const free = 1 - this.panel;
-    const x = Math.max(HOME_X, this.panel + free * 0.5);
+    const x = Math.max(this.view.x, this.panel + free * 0.5);
     this.camera.zoom = Math.min(1, free / FULL_SIZE_FREE);
-    this.camera.setViewOffset(this.width, this.height, this.width * (0.5 - x), this.height * (0.5 - HOME_Y), this.width, this.height);
+    this.camera.setViewOffset(this.width, this.height, this.width * (0.5 - x), this.height * (0.5 - this.view.y), this.width, this.height);
   }
 
   render(renderer: THREE.WebGLRenderer): void {
