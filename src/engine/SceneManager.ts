@@ -32,6 +32,8 @@ const COCKPIT_SHAKE = 0.12;
 const MIRROR_SIDE_M = 1.45;
 const MIRROR_BACK_M = 2.3;
 const MIRROR_FAR_M = 450;
+/** Konteks yang hilang sesingkat ini setelah halaman tampil lagi dianggap dibuang di latar belakang. */
+const BACKGROUND_LOSS_MS = 5000;
 /** Kaca spion helm hanya puluhan piksel: benda yang lebih jauh tidak terbaca, tetapi tetap membebani HP. */
 const HELMET_MIRROR_FAR_M = 200;
 /** Bukaan flap DRS (rad) & laju animasinya (~0,15 s). */
@@ -150,6 +152,8 @@ export class SceneManager {
   private readonly prevDetachedState = new Map<number, string>();
 
   private isPaused = false;
+  private visibleSince = performance.now();
+  private reportedLevel = -1;
   private rafId = 0;
   private lastTime = performance.now();
   private frameCounter = 0;
@@ -163,7 +167,7 @@ export class SceneManager {
   public onContextLost?: (lost: boolean) => void;
   private onFrame?: (dt: number) => void;
   /** Tingkat grafik berganti, oleh pemain atau otomatis. */
-  public onQuality?: (preset: QualityPreset, level: number) => void;
+  public onQuality?: (preset: QualityPreset) => void;
 
   // Variabel scratch pre-allocated (Aturan Anti-Lag #5: Zero-Allocation Loop)
   private readonly _pos = new THREE.Vector3();
@@ -263,7 +267,7 @@ export class SceneManager {
     const renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
       // Tidak bisa diubah lagi setelah dibuat, padahal kualitas bisa naik dari Rendah
-      antialias: true,
+      antialias: !this.autoQuality.lowMemory,
       powerPreference: 'high-performance',
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
@@ -622,8 +626,13 @@ export class SceneManager {
     this.applyDetail();
     if (fxChanged) this.applyWorldFx();
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
-    this.onQuality?.(preset, this.autoQuality.level);
+    this.reportQuality();
     logger.info('Graphics level changed', { quality: preset, level: this.autoQuality.level });
+  }
+
+  private reportQuality(): void {
+    this.reportedLevel = this.autoQuality.savedLevel;
+    this.onQuality?.(this.autoQuality.step.preset);
   }
 
   /** Ultra-Light: tanpa detail permukaan, rumput, dan pascaproses. */
@@ -683,13 +692,15 @@ export class SceneManager {
     e.preventDefault();
     const { geometries, textures } = this.renderer.info.memory;
     logger.error('WebGL context lost', { circuitId: this.currentCircuitId, quality: this.quality, geometries, textures });
+    // Beban GPU diturunkan supaya tidak langsung terulang; dicatat sekarang karena konteksnya belum tentu kembali.
+    // Browser juga membuang konteks halaman yang tidak dilihat: itu bukan tanda memori HP ini kurang
+    this.autoQuality.outOfMemory(!document.hidden && performance.now() - this.visibleSince > BACKGROUND_LOSS_MS);
+    this.reportQuality();
     this.onContextLost?.(true);
   };
 
   private handleContextRestored = (): void => {
     logger.warn('WebGL context restored');
-    // Beban GPU diturunkan supaya tidak langsung terulang
-    this.autoQuality.outOfMemory();
     this.applyQuality();
     this.onContextLost?.(false);
   };
@@ -719,7 +730,7 @@ export class SceneManager {
   private handleVisibility = (): void => {
     this.isPaused = document.hidden;
     if (!this.isPaused) {
-      this.lastTime = performance.now();
+      this.lastTime = this.visibleSince = performance.now();
     }
   };
 
@@ -785,6 +796,8 @@ export class SceneManager {
           this.applyQuality();
           // Mengubah ukuran mengosongkan kanvas: gambar lagi supaya tidak ada kedipan hitam
           this.renderScene();
+        } else if (this.reportedLevel !== this.autoQuality.savedLevel) {
+          this.reportQuality();
         }
 
         this.frameCounter = 0;

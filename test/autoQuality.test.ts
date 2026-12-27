@@ -84,3 +84,22 @@ test('Grafik: FPS dibatasi perangkat (hemat baterai) tidak menurunkan gambar, be
   run(q, () => 60, 60);
   assert.equal(q.step.preset, 'high');
 });
+
+test('Grafik: tingkat yang disimpan mengikuti hasil akhir, bukan penurunan yang belum terbukti', () => {
+  const capped = new AutoQuality('auto', 1, false);
+  run(capped, () => 30, 8);
+  assert.ok(capped.level > 1);
+  assert.equal(capped.savedLevel, 1);
+
+  const weak = new AutoQuality('auto', 1, false);
+  run(weak, (level) => (level >= 4 ? 50 : 25), 60);
+  assert.equal(weak.savedLevel, 4);
+});
+
+test('Grafik: konteks yang dibuang di latar belakang tidak membatasi sesi berikutnya', () => {
+  const q = new AutoQuality('auto', 0, false);
+  q.outOfMemory(false);
+  run(q, () => 60, 60);
+  assert.equal(q.step.preset, 'ultra-light');
+  assert.equal(q.lowMemory, false);
+});

@@ -484,6 +484,8 @@ function syncShowroom(): void {
 
 /** Menu jeda. Balapan online tidak bisa dijeda: menunya tampil, balapan tetap berjalan. */
 function setPauseMenu(on: boolean): void {
+  // Tertutup layar "putar HP": tombol jeda di gamepad tidak boleh menjalankan balapan di baliknya
+  if (heldByRotation) return;
   const online = mp.isInRace();
   if (!online && on && sim.speedMultiplier > 0) {
     lastActiveSpeed = sim.speedMultiplier;
@@ -544,10 +546,10 @@ function leaveLiveRace(): void {
 /** Masuk balapan online dari menu awal: menu ditutup dan simulasi berjalan. */
 function enterRaceView(): void {
   home.close();
+  heldByRotation = false;
   setPauseMenu(false);
   sim.speedMultiplier = 1;
-  heldByRotation = false;
-  syncRotationHold();
+  hud.syncSpeedButtons();
 }
 
 async function joinLiveRace(mode: 'player' | 'spectator', opts?: ConnectRoomOptions): Promise<string | null> {
@@ -732,6 +734,7 @@ function startFromMenu(): void {
   if (portraitPhone.matches) void enterLandscapeFullscreen();
   startSingleRace();
   enterRaceView();
+  syncRotationHold();
   hud.render();
 }
 for (const id of ['menuStartBtn', 'quickRaceBtn']) document.getElementById(id)!.addEventListener('click', startFromMenu);
@@ -797,11 +800,14 @@ document.getElementById('loadBtn')!.addEventListener('click', () => {
 
 const qualityBadge = document.getElementById('qualityBadge')!;
 const QUALITY_LABEL: Record<QualityPreset, string> = { high: 'Tinggi', balanced: 'Sedang', 'ultra-light': 'Rendah' };
-qualitySelect.value = graphicsChoice;
+/** Memori grafis pernah habis: tampil sebagai Rendah, jadi memilih yang lain mencabut batasnya. */
+const shownChoice = () => (autoQuality.lowMemory ? 'ultra-light' : parseGraphicsChoice(localStorage.getItem(GRAPHICS_STORAGE_KEY)));
+qualitySelect.value = shownChoice();
 qualityBadge.textContent = QUALITY_LABEL[sceneManager.activeQuality];
-sceneManager.onQuality = (preset, level) => {
+sceneManager.onQuality = (preset) => {
+  qualitySelect.value = shownChoice();
   qualityBadge.textContent = QUALITY_LABEL[preset];
-  localStorage.setItem(GRAPHICS_LEVEL_STORAGE_KEY, String(level));
+  localStorage.setItem(GRAPHICS_LEVEL_STORAGE_KEY, String(autoQuality.savedLevel));
   if (autoQuality.lowMemory) localStorage.setItem(GRAPHICS_LOW_MEMORY_KEY, '1');
   else localStorage.removeItem(GRAPHICS_LOW_MEMORY_KEY);
 };

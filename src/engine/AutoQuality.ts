@@ -70,6 +70,11 @@ export class AutoQuality {
     return this.index;
   }
 
+  /** Tingkat untuk sesi berikutnya: selama penurunan belum terbukti menolong, tingkat asalnya yang disimpan. */
+  get savedLevel(): number {
+    return this.descent?.level ?? this.index;
+  }
+
   /** Disimpan pemanggil supaya sesi berikutnya tidak menghabiskan memori lagi. */
   get lowMemory(): boolean {
     return this.outOfMem;
@@ -85,10 +90,10 @@ export class AutoQuality {
     this.moveTo(choice === 'auto' ? this.index : this.ceiling);
   }
 
-  /** Memori grafis habis: turun ke Rendah dan jangan naik lagi sampai pemain memilih ulang. */
-  outOfMemory(): void {
+  /** Memori grafis habis: turun ke Rendah dan jangan naik lagi sampai pemain memilih ulang. `remember` = juga di sesi berikutnya. */
+  outOfMemory(remember = true): void {
     const low = ceilingOf('ultra-light');
-    this.outOfMem = true;
+    this.outOfMem ||= remember;
     this.descent = null;
     this.fails.fill(MAX_FAILS, 0, low);
     this.moveTo(Math.max(low, this.index));
@@ -130,12 +135,17 @@ export class AutoQuality {
 
   /** Hitungan dimulai lagi, mis. setelah kembali dari menu. */
   restart(): void {
+    this.descent = null;
+    this.resetTimers();
+  }
+
+  private resetTimers(): void {
     this.lowSec = this.highSec = 0;
     this.settleSec = SETTLE_SEC;
   }
 
   private moveTo(index: number): void {
     this.index = index;
-    this.restart();
+    this.resetTimers();
   }
 }
