@@ -103,7 +103,7 @@ export function buildCircuit(circuitId: CircuitId, treeCount: number, tyreRows: 
     const tyreColor = TYRE_COLORS[tyreKeys[i % 3]];
     const carMesh = createF1Car(liveryFor(i, team.color, team.roofColor), i + 1, tyreColor, disposables);
     wheelMats.push(carMesh.userData.tyreMat as THREE.MeshLambertMaterial);
-    carMesh.traverse((o) => (o.castShadow = (o as THREE.Mesh).isMesh === true && o !== carMesh.userData.fine));
+    carMesh.traverse((o) => (o.castShadow = (o as THREE.Mesh).isMesh === true && o !== carMesh.userData.fine && o !== carMesh.userData.hands));
     group.add(carMesh);
 
     cars.push({

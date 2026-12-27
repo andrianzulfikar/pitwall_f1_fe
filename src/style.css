@@ -124,6 +124,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .drawer-head .bar-btn { margin-left: auto; }
 .drawer-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .drawer-row + .drawer-row, .drawer-row + .speed-bar { margin-top: 8px; }
+.drawer-note { margin-top: 8px; font-size: 13px; line-height: 1.45; color: #d0d3da; }
 .settings-drawer .icon-btn, .settings-drawer select, .settings-drawer .speed-btn, .settings-drawer .lang-opt { min-height: 44px; min-width: 44px; font-size: 13px; }
 
 .cam-btn, .icon-btn, select, .speed-btn, .hud-btn {
@@ -290,7 +291,8 @@ body.menu-open .race-only { display: none; }
 .rotate-card .hud-btn { min-height: 44px; font-size: 13px; }
 
 @media (pointer: coarse) and (orientation: portrait) {
-  .rotate-overlay { display: flex; }
+  /* Menu awal punya susunan tegak sendiri; balapan tetap mendatar */
+  body:not(.menu-open) .rotate-overlay { display: flex; }
 }
 
 .start-overlay {

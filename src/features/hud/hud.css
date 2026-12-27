@@ -62,10 +62,19 @@ body.menu-open #raceUi { display: none; }
 .lap-best { padding-top: 0.35em; border-top: 1px solid rgba(255, 255, 255, 0.14); font-size: 0.88em; color: var(--muted); }
 .lap-best time { color: var(--paper); font-weight: 700; }
 
-/* Tengah atas: jeda, ulang, kamera; chip status di bawahnya */
-.race-bar { position: fixed; top: calc(8px + var(--sat)); left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 8px; width: 190px; z-index: 26; pointer-events: none; }
-.race-bar .bar-btn { pointer-events: auto; }
-.race-bar .race-chip { height: 30px; max-width: 100%; border-radius: 8px; border: 0; }
+/* Tengah atas: jeda dan ulang di kiri panel instrumen, kamera di kanannya; chip status di bawahnya */
+.race-bar { position: fixed; top: calc(8px + var(--sat)); left: 50%; transform: translateX(-50%); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px 5px; z-index: 26; pointer-events: none; }
+.race-bar .bar-btn { pointer-events: auto; min-width: 40px; width: 40px; padding: 0; grid-row: 1; }
+.race-bar #pauseBtn { grid-column: 1; justify-self: start; }
+.race-bar #quickRestartBtn { grid-column: 1; justify-self: start; margin-left: 45px; }
+.race-bar #touchCamBtn { grid-column: 3; justify-self: start; }
+.race-bar .race-chip { grid-area: 2 / 1 / 3 / -1; justify-self: center; height: 30px; max-width: 190px; border-radius: 8px; border: 0; }
+/* Layar sentuh: tombol ulang di bawah tengah, di antara setir dan rem; di atas tidak muat bersama poni atau papan kualifikasi */
+@media (pointer: coarse), (max-width: 900px) {
+  .race-bar #quickRestartBtn { position: fixed; top: calc(100dvh - 60px - var(--sat) - var(--sab)); left: 50%; margin-left: -20px; }
+  /* Pilihan ban memakai tempat yang sama, dan hanya tampil beberapa detik */
+  body:has(.tyre-call:not(.hidden)) #quickRestartBtn { visibility: hidden; }
+}
 .bar-btn {
   min-width: 48px;
   height: 44px;
@@ -89,7 +98,7 @@ body.menu-open #raceUi { display: none; }
 .bar-btn .ask { display: none; }
 .bar-btn.confirm .ask { display: inline; }
 .bar-btn.confirm svg { display: none; }
-.race-bar .bar-btn.confirm { margin: 0 -8px; padding: 0 4px; min-width: 64px; }
+.race-bar .bar-btn.confirm { width: 64px; margin-right: -24px; z-index: 1; }
 .bar-btn small { font-size: 11px; font-weight: 600; color: var(--muted); }
 .bar-btn:active small { color: inherit; }
 .bar-btn svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -129,49 +138,42 @@ body.force-touch .touch-controls { display: flex; }
 .touch-btn:active { background: rgba(247, 247, 245, 0.88); color: var(--ink); text-shadow: none; }
 .touch-btn.steer { width: var(--steer); height: var(--steer-h); }
 .touch-btn.steer svg { width: 46%; max-height: 60%; fill: none; stroke: currentColor; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
-.touch-btn.warn { width: var(--brake); height: var(--brake); border-bottom: 5px solid #f87171; }
-.touch-btn.gas { width: var(--gas-w); height: var(--gas); border-bottom: 5px solid #4ade80; }
+.touch-btn:is(.warn, .gas) { flex-direction: column; justify-content: flex-end; gap: 6px; padding-bottom: 10px; border-color: var(--pedal); }
+/* Garis takar di kedua tepi pedal */
+.touch-btn:is(.warn, .gas)::before { content: ''; position: absolute; inset: 12px 8px 40px; background: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0 2px, transparent 0 25%); -webkit-mask: linear-gradient(90deg, #000 9px, transparent 0 calc(100% - 9px), #000 0); mask: linear-gradient(90deg, #000 9px, transparent 0 calc(100% - 9px), #000 0); }
+.touch-btn.warn { --pedal: #f87171; width: var(--brake); height: var(--brake); }
+.touch-btn.gas { --pedal: #4ade80; width: var(--gas-w); height: var(--gas); }
+.pedal-icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 9px; background: var(--pedal); color: var(--ink); }
+.pedal-icon svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.steer-slider { --knob: 0; grid-column: 1 / -1; display: none; position: relative; align-items: center; justify-content: space-between; gap: 8px; width: var(--left-w); height: calc(var(--steer-h) * 0.78); padding: 0 14px; border-radius: 99px; border: 2px solid rgba(255, 255, 255, 0.46); background: rgba(20, 22, 28, 0.5); pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
+.steer-slider > svg { flex: none; width: 20px; height: 20px; }
+.steer-slider svg { fill: none; stroke: var(--paper); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.steer-slider i { flex: 1; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.4); }
+.steer-knob { position: absolute; left: calc(50% + var(--knob) * 38%); top: 50%; width: 56px; height: 56px; transform: translate(-50%, -50%); display: grid; place-items: center; border-radius: 50%; border: 2px solid var(--paper); background: #14161c; }
+.steer-knob svg { width: 30px; height: 30px; transform: rotate(calc(var(--knob) * 90deg)); }
+body.steer-by-slider .touch-btn.steer { display: none; }
+body.steer-by-slider .steer-slider { display: flex; }
 html[lang='en'] .touch-btn { font-size: clamp(12px, 1.7vw, 16px); font-stretch: 100%; }
 .touch-btn.shift { width: var(--steer); height: var(--shift); font-size: 15px; }
 
-/* Bawah tengah: putaran mesin, gigi, laju */
-.dash {
-  --w: min(316px, calc(100vw - 2 * var(--steer) - var(--brake) - var(--gas-w) - 72px - var(--sal) - var(--sar)));
-  position: fixed;
-  left: calc(50% + (2 * var(--steer) - var(--brake) - var(--gas-w) + var(--sal) - var(--sar)) / 2);
-  bottom: calc(8px + var(--sab));
-  transform: translateX(-50%);
-  width: var(--w);
-  height: calc(var(--w) * 0.345);
-  font-size: calc(var(--w) / 24);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-radius: 99px;
-  background: rgba(10, 11, 16, 0.84);
-  font-variant-numeric: tabular-nums;
-  z-index: 22;
-  pointer-events: none;
-}
-.dash-dial { position: relative; flex: none; width: 8.28em; height: 8.28em; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; }
-.dash-dial::before { content: ''; position: absolute; inset: 0.35em; border-radius: 50%; -webkit-mask: radial-gradient(closest-side, transparent 84%, #000 85%); mask: radial-gradient(closest-side, transparent 84%, #000 85%); }
-/* Busur 270 derajat mulai dari kiri bawah; merah di putaran atas */
-.dash-revs::before { background: conic-gradient(from 225deg, #a3e635 0, #facc15 200deg, #ef4444 250deg, transparent 0); opacity: 0.95; -webkit-mask: radial-gradient(closest-side, transparent 84%, #000 85%), conic-gradient(from 225deg, #000 calc(var(--revs, 0) * 2.7deg), rgba(0, 0, 0, 0.2) 0 270deg, transparent 0); -webkit-mask-composite: source-in; mask: radial-gradient(closest-side, transparent 84%, #000 85%), conic-gradient(from 225deg, #000 calc(var(--revs, 0) * 2.7deg), rgba(0, 0, 0, 0.2) 0 270deg, transparent 0); mask-composite: intersect; }
-.dash-speed::before { background: rgba(255, 255, 255, 0.2); }
-.dash-dial small { font-size: max(9px, 0.68em); font-weight: 600; color: var(--muted); }
-.dash-dial b { font-size: 1.75em; font-weight: 900; font-stretch: 112%; }
-.dash-dial i { font-style: normal; font-size: 0.95em; font-weight: 800; }
-.dash-revs b { color: var(--accent); }
-.dash-core { flex: 1; display: grid; grid-template-columns: 1fr 1fr; justify-items: center; align-items: center; gap: 0.2em; }
-.dash-gear { grid-column: 1 / -1; font-size: 3.4em; font-weight: 900; font-stretch: 125%; line-height: 0.95; }
-.dash-pill { padding: 0.1em 0.4em; border-radius: 4px; background: #262a33; color: var(--muted); font-size: max(9px, 0.66em); font-weight: 800; white-space: nowrap; }
+/* Panel instrumen: gigi di petak miring warna aksen, lampu putaran mesin, laju, lalu isi ERS */
+.dash { --fs: clamp(10px, 1.32vw, 13px); grid-column: 2; grid-row: 1; display: flex; width: 14.6em; height: 4.5em; font-size: var(--fs); border-radius: 8px; overflow: hidden; background: rgba(10, 11, 16, 0.84); font-variant-numeric: tabular-nums; }
+.dash-gear { flex: none; width: 1.55em; display: grid; place-items: center; padding-right: 0.12em; background: var(--accent); color: var(--ink); clip-path: polygon(0 0, 100% 0, 84% 100%, 0 100%); font: italic 900 2.7em 'Archivo', sans-serif; font-stretch: 125%; }
+.dash-body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 0.42em 0.7em 0.4em 0.2em; }
+/* Sepuluh lampu: hijau, kuning, merah; sisanya redup */
+.dash-leds { height: 0.42em; background: linear-gradient(90deg, #4ade80 60%, #facc15 0 80%, #ef4444 0); -webkit-mask: repeating-linear-gradient(90deg, #000 0 8%, transparent 0 10%), linear-gradient(90deg, #000 calc(var(--revs, 0) * 1%), rgba(0, 0, 0, 0.22) 0); -webkit-mask-composite: source-in; mask: repeating-linear-gradient(90deg, #000 0 8%, transparent 0 10%), linear-gradient(90deg, #000 calc(var(--revs, 0) * 1%), rgba(0, 0, 0, 0.22) 0); mask-composite: intersect; }
+.dash-line { display: flex; align-items: center; gap: 0.35em; line-height: 1; }
+.dash-line small { font-size: max(9px, 0.72em); font-weight: 700; color: var(--muted); }
+.dash-speed { flex: none; width: 2em; font-size: 1.75em; font-weight: 900; font-stretch: 100%; }
+.dash-pill { margin-left: auto; padding: 0.15em 0.35em; border-radius: 4px; background: #262a33; color: var(--muted); font-size: max(9px, 0.72em); font-weight: 800; }
 .dash-pill.active { background: #4ade80; color: var(--ink); }
-.dash-health { grid-column: 1 / -1; font-size: max(10px, 0.74em); font-weight: 800; color: #86efac; }
-.dash-health::before { content: ''; display: inline-block; width: 0.9em; height: 1em; margin-right: 0.35em; vertical-align: -0.12em; background: currentColor; clip-path: polygon(50% 0, 100% 18%, 92% 65%, 50% 100%, 8% 65%, 0 18%); }
+.dash-energy { font-size: max(9px, 0.76em); font-weight: 800; white-space: nowrap; color: var(--paper); }
+.dash-energy i { flex: 1; min-width: 0; height: 0.4em; border-radius: 2px; background: linear-gradient(90deg, #22d3ee var(--ers, 0%), rgba(255, 255, 255, 0.2) 0); }
+.dash-energy #dashErs::before { content: ''; display: inline-block; width: 0.75em; height: 1em; margin-right: 0.15em; vertical-align: -0.12em; background: #22d3ee; clip-path: polygon(62% 0, 5% 58%, 45% 58%, 34% 100%, 95% 40%, 54% 40%); }
+.dash-health { color: #86efac; }
+.dash-health::before { content: ''; display: inline-block; width: 0.8em; height: 0.9em; margin-right: 0.2em; vertical-align: -0.1em; background: currentColor; clip-path: polygon(50% 0, 100% 18%, 92% 65%, 50% 100%, 8% 65%, 0 18%); }
 .dash-health[data-level='warn'] { color: #fbbf24; }
 .dash-health[data-level='bad'] { color: #f87171; }
-/* Pilihan ban memakai tempat yang sama, dan hanya tampil beberapa detik */
-body:has(.tyre-call:not(.hidden)) .dash { visibility: hidden; }
 
 /* Peta & kondisi mobil di bawah papan posisi */
 .live-track-widget { position: fixed; top: calc(8px + var(--sat) + var(--tower-h) + 6px); left: calc(10px + var(--sal)); width: var(--left-w); padding-right: 50px; display: flex; flex-direction: column; gap: 4px; overflow: hidden; z-index: 21; pointer-events: none; }
@@ -212,7 +214,7 @@ body:has(.tyre-call:not(.hidden)) .dash { visibility: hidden; }
 
 /* Spion kamera onboard */
 .rear-mirror { position: fixed; inset: 0; pointer-events: none; z-index: 21; }
-.side-mirror-frame { --gap: calc(10px + max(var(--side-w), var(--left-w)) + 8px); position: fixed; top: calc(8px + var(--sat)); width: calc(50vw - 95px - var(--gap) - 10px - max(var(--sal), var(--sar))); height: 52px; border: 2px solid rgba(255, 255, 255, 0.6); border-radius: 4px; }
+.side-mirror-frame { --gap: calc(10px + max(var(--side-w), var(--left-w)) + 8px); position: fixed; top: calc(70px + var(--sat)); width: calc(50vw - 95px - var(--gap) - 10px - max(var(--sal), var(--sar))); height: 52px; border: 2px solid rgba(255, 255, 255, 0.6); border-radius: 4px; }
 .side-mirror-frame.left { left: calc(var(--gap) + var(--sal)); }
 .side-mirror-frame.right { right: calc(var(--gap) + var(--sar)); }
 .mirror-track { display: none; }
@@ -242,17 +244,18 @@ body.force-touch .bottom-dock { display: none; }
 }
 /* Tanpa tombol sentuh panel instrumen tepat di tengah */
 @media (pointer: fine) and (min-width: 901px) {
-  body:not(.force-touch) .dash { --w: 400px; left: 50%; bottom: 18px; }
+  body:not(.force-touch) .dash { --fs: 15px; }
+  .race-bar .bar-btn { width: 46px; min-width: 46px; }
+  .race-bar #quickRestartBtn { margin-left: 51px; }
   body:not(.force-touch) { --left-controls: 0px; --hint-h: 0px; --left-w: var(--side-w); }
   body:not(.force-touch) .live-track-widget { width: 200px; padding-right: 0; }
   body:not(.force-touch) .damage-map { left: calc(222px + var(--sal)); width: 50px; }
-  /* Petunjuk tikungan di celah antara papan posisi dan tombol jeda; jaraknya di tengah kotak, panah di kirinya */
+  /* Petunjuk tikungan di samping papan posisi, di bawah tombol jeda; jaraknya di tengah kotak, panah di kirinya */
   body:not(.force-touch) .turn-hint {
-    --slot: calc(50vw - 121px - var(--sal) - var(--side-w));
-    top: calc(8px + var(--sat));
+    top: calc(84px + var(--sat));
     bottom: auto;
     left: calc(18px + var(--sal) + var(--side-w));
-    width: clamp(88px, var(--slot), 116px);
+    width: 116px;
     height: auto;
     display: grid;
     grid-template-columns: 28px 1fr;
@@ -263,8 +266,8 @@ body.force-touch .bottom-dock { display: none; }
   body:not(.force-touch) .turn-hint-distance { grid-area: 1 / 1 / 2 / -1; font-size: 15px; text-align: center; }
   body:not(.force-touch) .turn-hint-label { grid-area: 2 / 1 / 3 / -1; font-stretch: 100%; text-align: center; }
   body:not(.force-touch) .turn-hint-advice { grid-column: 1 / -1; min-width: 0; padding: 3px 2px; font-stretch: 100%; }
-  /* Spion atau papan kualifikasi memakai celah itu */
-  body:not(.force-touch):is(.quali-board-on, :has(.rear-mirror:not(.hidden))) .turn-hint { top: calc(100px + var(--sat)); }
+  /* Spion memakai celah itu */
+  body:not(.force-touch):has(.rear-mirror:not(.hidden)) .turn-hint { top: calc(176px + var(--sat)); }
 }
 
 /* Jeda */

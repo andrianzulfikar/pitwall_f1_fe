@@ -6,17 +6,17 @@ export type LiveryPattern = 'stripe' | 'chevron' | 'split' | 'pinstripe' | 'arro
 const LIVERY_PATTERNS: LiveryPattern[] = ['stripe', 'chevron', 'split', 'pinstripe', 'arrow'];
 const LIVERY_ACCENTS = [0xffffff, 0x0f172a, 0xfacc15, 0xf43f5e, 0x22d3ee];
 
-// Atlas livery (px pada kanvas 512²): tampak atas, tampak samping, dan petak warna polos.
+// Atlas livery (unit pada kotak 512²): tampak atas, sisi kiri, sisi kanan, dan petak warna polos.
 const ATLAS = 512;
 const TOP = { x: 0, w: 192, h: 512, halfX: 0.85, zMin: -2.85, zMax: 2.45 };
 const SIDE = { x: 192, w: 320, h: 160, zMid: 0.3, lengthM: 3.6, yMin: 0.05, yMax: 1.15 };
-const SWATCH_PX = 104;
+const SWATCH_PX = 56;
 const SWATCHES = {
-  accent: [192, 192],
-  secondary: [300, 192],
-  white: [408, 192],
-  dark: [192, 300],
-  primary: [300, 300],
+  accent: [192, 330],
+  secondary: [256, 330],
+  white: [320, 330],
+  dark: [384, 330],
+  primary: [448, 330],
 } as const;
 type Swatch = keyof typeof SWATCHES;
 
@@ -62,21 +62,70 @@ function paintPattern(ctx: CanvasRenderingContext2D, pattern: LiveryPattern, w: 
   }
 }
 
-/** Bundaran nomor; sx/sy = px per meter supaya tetap bulat di permukaan mobil. */
-function paintNumber(ctx: CanvasRenderingContext2D, carNumber: number, x: number, y: number, sx: number, sy: number, radiusM: number): void {
+/** Tepi atas bidang gelap di sisi mobil: [0 depan..1 belakang, 0 atas..1 bawah]; tiap tim beda lekuknya. */
+const SIDE_SWEEP: Record<LiveryPattern, Array<[number, number]>> = {
+  stripe: [[0.2, 1], [0.3, 0.74], [0.56, 0.66], [0.8, 0.42], [1, 0.26]],
+  chevron: [[0.3, 1], [0.42, 0.62], [0.52, 0.72], [0.66, 0.42], [0.76, 0.52], [1, 0.12]],
+  split: [[0.44, 1], [0.58, 0.6], [0.72, 0.2], [0.8, 0], [1, 0]],
+  pinstripe: [[0.12, 1], [0.24, 0.8], [0.6, 0.74], [1, 0.4]],
+  arrow: [[0.26, 0.82], [0.62, 0.5], [0.82, 0.44], [1, 0.36]],
+};
+const luminance = (c: number) => (0.3 * ((c >> 16) & 255) + 0.59 * ((c >> 8) & 255) + 0.11 * (c & 255)) / 255;
+
+/** Satu sisi bodi: bidang gelap bawah-belakang, dua garis di tepinya, nama game, dan nomor. `front` = -1 hidung di kiri kanvas. */
+function paintSide(ctx: CanvasRenderingContext2D, y0: number, front: 1 | -1, primary: number, pattern: LiveryPattern, carNumber: number, colors: Record<Swatch, string>): void {
+  const { w, h } = SIDE;
+  const px = (f: number) => (front < 0 ? f : 1 - f) * w;
+  const sweep = SIDE_SWEEP[pattern];
   ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(sx / 100, sy / 100); // 1 unit gambar = 1 cm
-  const r = radiusM * 100;
-  ctx.fillStyle = '#ffffff';
+  ctx.translate(SIDE.x, y0);
   ctx.beginPath();
-  ctx.arc(0, 0, r, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#0f172a';
-  ctx.font = `900 ${Math.round(r * 1.35)}px system-ui, sans-serif`;
+  ctx.rect(0, 0, w, h);
+  ctx.clip();
+  const area = (color: string, lift: number) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (const [f, v] of sweep) ctx.lineTo(px(f), (v - lift) * h);
+    ctx.lineTo(px(1), h);
+    ctx.lineTo(px(sweep[0][0]), h);
+    ctx.fill();
+  };
+  area(colors.accent, 0.1);
+  area(colors.secondary, 0.065);
+  // Mobil yang sudah gelap memakai warna kedua timnya
+  area(luminance(primary) < 0.16 ? colors.secondary : colors.dark, 0);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(String(carNumber), 0, r * 0.08, r * 1.7);
+  ctx.lineJoin = 'round';
+  const label = (text: string, f: number, v: number, size: number, fill: string, edge: string) => {
+    ctx.font = `italic 900 ${size}px Archivo, system-ui, sans-serif`;
+    ctx.lineWidth = size * 0.16;
+    ctx.strokeStyle = edge;
+    ctx.strokeText(text, px(f), v * h);
+    ctx.fillStyle = fill;
+    ctx.fillText(text, px(f), v * h);
+  };
+  const light = luminance(primary) > 0.5;
+  label('PITRACE', 0.5, 0.63, 21, '#ffffff', colors.dark);
+  label(String(carNumber), 0.68, 0.3, 30, light ? colors.dark : '#ffffff', light ? '#ffffff' : colors.dark);
+  ctx.restore();
+}
+
+/** Nomor di hidung; dibaca dari depan. */
+function paintNoseNumber(ctx: CanvasRenderingContext2D, primary: number, carNumber: number, dark: string): void {
+  const light = luminance(primary) > 0.5;
+  ctx.save();
+  ctx.translate(TOP.x + TOP.w / 2, ((-1.75 - TOP.zMin) / (TOP.zMax - TOP.zMin)) * TOP.h);
+  ctx.rotate(Math.PI);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.font = 'italic 900 24px Archivo, system-ui, sans-serif';
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = light ? '#ffffff' : dark;
+  ctx.strokeText(String(carNumber), 0, 0);
+  ctx.fillStyle = light ? dark : '#ffffff';
+  ctx.fillText(String(carNumber), 0, 0);
   ctx.restore();
 }
 
@@ -93,6 +142,7 @@ export function drawLivery(
   const colors: Record<Swatch, string> = {
     primary: hex(primary), secondary: hex(secondary), accent: hex(accent), white: '#f1f5f9', dark: '#0b0f19',
   };
+  ctx.setTransform(canvas.width / ATLAS, 0, 0, canvas.height / ATLAS, 0, 0);
   ctx.fillStyle = colors.primary;
   ctx.fillRect(0, 0, ATLAS, ATLAS);
 
@@ -103,25 +153,14 @@ export function drawLivery(
   paintPattern(ctx, pattern, TOP.w, TOP.h, colors.secondary, colors.accent);
   ctx.restore();
 
-  // Samping: pola diputar 90° (jadi garis memanjang), hanya setengah bawah supaya warna tim dominan
-  ctx.save();
-  ctx.translate(SIDE.x, SIDE.h);
-  ctx.beginPath();
-  ctx.rect(0, -SIDE.h * 0.5, SIDE.w, SIDE.h * 0.5);
-  ctx.clip();
-  ctx.rotate(-Math.PI / 2);
-  paintPattern(ctx, pattern, SIDE.h, SIDE.w, colors.secondary, colors.accent);
-  ctx.restore();
+  paintSide(ctx, 0, -1, primary, pattern, carNumber, colors);
+  paintSide(ctx, SIDE.h, 1, primary, pattern, carNumber, colors);
 
   for (const [name, [x, y]] of Object.entries(SWATCHES)) {
     ctx.fillStyle = colors[name as Swatch];
     ctx.fillRect(x, y, SWATCH_PX, SWATCH_PX);
   }
-
-  const topPxPerM = [TOP.w / (TOP.halfX * 2), TOP.h / (TOP.zMax - TOP.zMin)] as const;
-  paintNumber(ctx, carNumber, TOP.x + TOP.w / 2, (-1.45 - TOP.zMin) * topPxPerM[1], ...topPxPerM, 0.17);
-  const sidePxPerM = [SIDE.w / SIDE.lengthM, SIDE.h / (SIDE.yMax - SIDE.yMin)] as const;
-  paintNumber(ctx, carNumber, SIDE.x + SIDE.w / 2, (SIDE.yMax - 0.37) * sidePxPerM[1], ...sidePxPerM, 0.17);
+  paintNoseNumber(ctx, primary, carNumber, colors.dark);
 }
 
 /** Livery deterministik per mobil: dua mobil satu tim berbagi pola, beda aksen. */
@@ -204,6 +243,11 @@ function loft(rings: V3[][]): THREE.BufferGeometry {
       index.push(base + n, ...(end === 0 ? [b, a] : [a, b]));
     }
   }
+  // Irisan boleh berurutan ke arah mana pun: volume negatif berarti sisinya terbalik
+  let volume = 0;
+  const at = (i: number) => new THREE.Vector3().fromArray(verts, i * 3);
+  for (let t = 0; t < index.length; t += 3) volume += at(index[t]).dot(at(index[t + 1]).cross(at(index[t + 2])));
+  if (volume < 0) for (let t = 0; t < index.length; t += 3) [index[t + 1], index[t + 2]] = [index[t + 2], index[t + 1]];
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((verts.length / 3) * 2), 2));
@@ -232,7 +276,7 @@ export function paintUv(geo: THREE.BufferGeometry, swatch?: Swatch | ((tri: numb
     tri.getNormal(normal);
     tri.getMidpoint(mid);
     const name = typeof swatch === 'function' ? swatch(t, mid) : swatch;
-    const side = Math.abs(normal.x) > Math.abs(normal.y);
+    const side = Math.abs(normal.x) > Math.abs(normal.y) * 0.5;
     for (let k = 0; k < 3; k++) {
       const i = t * 3 + k;
       let px: number;
@@ -241,10 +285,10 @@ export function paintUv(geo: THREE.BufferGeometry, swatch?: Swatch | ((tri: numb
         px = SWATCHES[name][0] + SWATCH_PX / 2;
         py = SWATCHES[name][1] + SWATCH_PX / 2;
       } else if (side) {
-        // Kiri & kanan dicermin agar nomor tidak terbalik
+        // Kiri & kanan punya petak sendiri: hidungnya ada di ujung kanvas yang berlawanan
         const u = 0.5 + (Math.sign(-normal.x) * (pos.getZ(i) - SIDE.zMid)) / SIDE.lengthM;
         px = SIDE.x + THREE.MathUtils.clamp(u, 0.005, 0.995) * SIDE.w;
-        py = THREE.MathUtils.clamp((SIDE.yMax - pos.getY(i)) / (SIDE.yMax - SIDE.yMin), 0.005, 0.995) * SIDE.h;
+        py = THREE.MathUtils.clamp((SIDE.yMax - pos.getY(i)) / (SIDE.yMax - SIDE.yMin), 0.01, 0.99) * SIDE.h + (normal.x > 0 ? SIDE.h : 0);
       } else {
         px = TOP.x + THREE.MathUtils.clamp(0.5 + pos.getX(i) / (TOP.halfX * 2), 0.005, 0.995) * TOP.w;
         py = THREE.MathUtils.clamp((pos.getZ(i) - TOP.zMin) / (TOP.zMax - TOP.zMin), 0.005, 0.995) * TOP.h;
@@ -267,21 +311,21 @@ export function tint(src: THREE.BufferGeometry, color: number): THREE.BufferGeom
   return geo;
 }
 
-// Irisan bodi: [z, setengah lebar, y bawah, y atas, cekungan kokpit]. Hidung di -z.
-const BODY_SECTIONS: Array<[number, number, number, number, number]> = [
-  [-2.8, 0.06, 0.23, 0.31, 0],
-  [-2.55, 0.11, 0.21, 0.38, 0],
-  [-1.65, 0.21, 0.18, 0.53, 0],
-  [-0.95, 0.32, 0.12, 0.61, 0],
-  [-0.6, 0.36, 0.12, 0.65, 0],
-  [-0.45, 0.37, 0.12, 0.66, 0.17],
-  [0.05, 0.37, 0.12, 0.66, 0.17],
-  [0.18, 0.35, 0.12, 0.67, 0],
-  [0.3, 0.27, 0.12, 0.96, 0],
-  [0.55, 0.28, 0.12, 0.98, 0],
-  [1.2, 0.22, 0.14, 0.74, 0],
-  [1.85, 0.13, 0.18, 0.52, 0],
-  [2.45, 0.05, 0.22, 0.36, 0],
+// Irisan bodi: [z, setengah lebar, y bawah, y atas, cekungan kokpit, lebar puncak, lebar bahu]. Hidung di -z.
+const BODY_SECTIONS: Array<[number, number, number, number, number, number, number]> = [
+  [-2.8, 0.1, 0.2, 0.27, 0, 0.7, 0.95],
+  [-2.62, 0.135, 0.19, 0.335, 0, 0.7, 0.95],
+  [-1.65, 0.2, 0.23, 0.54, 0, 0.62, 0.95],
+  [-0.95, 0.3, 0.15, 0.68, 0, 0.6, 0.92],
+  [-0.62, 0.36, 0.12, 0.725, 0, 0.62, 0.92],
+  [-0.47, 0.37, 0.12, 0.735, 0.26, 0.7, 0.95],
+  [0.08, 0.37, 0.12, 0.75, 0.26, 0.7, 0.95],
+  [0.2, 0.35, 0.12, 0.77, 0, 0.5, 0.88],
+  [0.31, 0.29, 0.12, 1.08, 0, 0.36, 0.62],
+  [0.6, 0.29, 0.12, 1.09, 0, 0.3, 0.6],
+  [1.2, 0.23, 0.14, 0.95, 0, 0.16, 0.6],
+  [1.85, 0.14, 0.18, 0.72, 0, 0.14, 0.7],
+  [2.45, 0.05, 0.24, 0.46, 0, 0.3, 0.9],
 ];
 const AIRBOX_SEGMENT = 7;
 /** Irisan tambahan per ruas supaya bodi melengkung halus. */
@@ -315,9 +359,9 @@ const roundRing = (ring: V3[], cut = 0.22): V3[] =>
   });
 
 function bodyLoft(): THREE.BufferGeometry {
-  const rings = smoothSections(BODY_SECTIONS).map(([z, w, yb, yt, dip]) => {
+  const rings = smoothSections(BODY_SECTIONS).map(([z, w, yb, yt, dip, top, shoulder]) => {
     const h = yt - yb;
-    const right: Array<[number, number]> = [[0.62, yb], [1, yb + h * 0.3], [0.88, yb + h * 0.68], [0.55, yt], [0.22, yt - dip]];
+    const right: Array<[number, number]> = [[0.62, yb], [1, yb + h * 0.3], [shoulder, yb + h * 0.7], [top, yt], [top * 0.45, yt - dip]];
     const left = right.map(([x, y]) => [-x, y]).reverse();
     return roundRing([left[4], ...right, ...left.slice(0, 4)].map(([x, y]): V3 => [x * w, y, z]));
   });
@@ -331,13 +375,14 @@ function bodyLoft(): THREE.BufferGeometry {
   });
 }
 
-// Sidepod kanan: [z, x luar, y bawah, y atas]; undercut di bawah, menyempit ke belakang (coke-bottle)
+// Sidepod kanan: [z, x luar, y bawah, y atas]; sisi bawah masuk ke dalam (undercut), menyempit dan turun ke belakang
 const POD_SECTIONS: Array<[number, number, number, number]> = [
-  [-0.45, 0.74, 0.3, 0.6],
-  [-0.2, 0.8, 0.18, 0.63],
-  [0.4, 0.77, 0.13, 0.58],
-  [1.05, 0.54, 0.12, 0.45],
-  [1.75, 0.27, 0.15, 0.32],
+  [-0.52, 0.72, 0.43, 0.66],
+  [-0.3, 0.8, 0.3, 0.69],
+  [0.3, 0.8, 0.17, 0.66],
+  [1.0, 0.6, 0.14, 0.53],
+  [1.65, 0.33, 0.15, 0.38],
+  [2.05, 0.18, 0.18, 0.3],
 ];
 const POD_INNER_X = 0.14;
 
@@ -345,10 +390,10 @@ const POD_INNER_X = 0.14;
 function sidepod(side: 1 | -1): THREE.BufferGeometry {
   const rings = smoothSections(POD_SECTIONS).map(([z, xo, yb, yt]): V3[] => roundRing([
     [POD_INNER_X, yb, z],
-    [xo - 0.13, yb, z],
-    [xo, yb + (yt - yb) * 0.55, z],
-    [xo - 0.025, yt - 0.045, z],
-    [xo - 0.13, yt, z],
+    [Math.max(POD_INNER_X + 0.02, xo - 0.24), yb, z],
+    [xo - 0.015, yb + (yt - yb) * 0.55, z],
+    [xo, yt - (yt - yb) * 0.25, z],
+    [Math.max(POD_INNER_X + 0.02, xo - 0.15), yt, z],
     [POD_INNER_X, yt, z],
   ], 0.12));
   const inletStart = (rings.length - 1) * rings[0].length * 2;
@@ -357,8 +402,36 @@ function sidepod(side: 1 | -1): THREE.BufferGeometry {
 }
 
 function helmet(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(0.17, 18, 12).translate(0, 0.73, -0.05).toNonIndexed();
-  return paintUv(geo, (_, c) => (c.z < -0.14 && Math.abs(c.y - 0.75) < 0.06 ? 'accent' : 'white'));
+  const geo = new THREE.SphereGeometry(0.165, 20, 14).scale(0.92, 1, 1.08).translate(0, 0.745, 0).toNonIndexed();
+  return paintUv(geo, (_, c) => (c.z < -0.06 && Math.abs(c.y - 0.755) < 0.05 ? 'dark' : c.y > 0.845 ? 'accent' : c.y < 0.675 ? 'primary' : 'white'));
+}
+
+/** Profil sayap [z, y] dalam satuan tali busur; tepi depan tumpul, tepi belakang tipis. */
+const FOIL: Array<[number, number]> = [[0, 0], [0.12, -0.5], [0.6, -0.3], [1, 0], [0.6, 0.45], [0.12, 0.5]];
+/** Bilah sayap melengkung. Tiap irisan: [x, z depan, y depan, tali busur, naik ke belakang, tebal]. */
+type FoilSection = [number, number, number, number, number, number];
+function foil(sections: FoilSection[]): THREE.BufferGeometry {
+  return loft(sections.map(([x, z, y, chord, rise, thick]) => FOIL.map(([c, h]): V3 => [x, y + c * rise + h * thick, z + c * chord])));
+}
+
+/** Pelat tipis mengikuti garis [z, y bawah, y atas, x]; dipakai endplate dan papan samping. */
+function plate(sections: Array<[number, number, number, number]>, thick = 0.02): THREE.BufferGeometry {
+  return loft(sections.map(([z, y0, y1, x]): V3[] => [[x, y0, z], [x + thick, y0, z], [x + thick, y1, z], [x, y1, z]]));
+}
+
+/** Pipa lentur berpenampang pipih lewat titik-titik; ujungnya tertanam di bodi. */
+function pipe(points: V3[], radius: number, segments: number, flat = 1): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(p[0], p[1] / flat, p[2])));
+  return new THREE.TubeGeometry(curve, segments, radius, 8).scale(1, flat, 1).toNonIndexed();
+}
+
+/** Halo tebal sewarna mobil: lengkung di atas helm dan satu tiang di depan. */
+function halo(): THREE.BufferGeometry[] {
+  return [
+    paintUv(pipe([[-0.33, 0.72, 0.36], [-0.35, 0.9, 0.17], [-0.32, 0.985, -0.12], [-0.17, 1.01, -0.4], [0, 1.015, -0.47],
+      [0.17, 1.01, -0.4], [0.32, 0.985, -0.12], [0.35, 0.9, 0.17], [0.33, 0.72, 0.36]], 0.044, 30, 0.8), 'primary'),
+    paintUv(pipe([[0, 0.68, -0.72], [0, 0.86, -0.61], [0, 1.0, -0.46]], 0.03, 6), 'primary'),
+  ];
 }
 
 /** Semua bagian berlivery (satu material, satu draw call). */
@@ -368,17 +441,26 @@ function bodyGeometry(): THREE.BufferGeometry {
     sidepod(1),
     sidepod(-1),
     helmet(),
+    ...halo(),
+    // Bantalan di bibir kokpit
+    paintUv(pipe([[0, 0.735, -0.52], [0.2, 0.74, -0.45], [0.25, 0.75, -0.15], [0.23, 0.765, 0.16], [0, 0.775, 0.22], [-0.23, 0.765, 0.16], [-0.25, 0.75, -0.15], [-0.2, 0.74, -0.45], [0, 0.735, -0.52]], 0.034, 28), 'dark'),
     // Sirip hiu di punggung engine cover
-    paintUv(slab((sx, sy, sz) => [sx ? 0.014 : -0.014, sz ? 0.42 + sy * 0.3 : 0.8 + sy * 0.18, sz ? 1.95 : 0.55])),
-    // Flap sayap depan (warna aksen) & endplate
-    ...bothSides(paintUv(wing(0.16, 1.02, -2.56, -2.4, 0.19, 0.165, 0.07), 'accent')),
-    ...bothSides(paintUv(wing(0.16, 1.02, -2.4, -2.26, 0.16, 0.245, 0.085), 'accent')),
-    ...bothSides(paintUv(slab((sx, sy, sz) => [sx ? 1.075 : 1.03, sy ? (sz ? 0.38 : 0.24) : 0.09, sz ? -2.12 : -2.76]), 'primary')),
-    // Endplate sayap belakang
-    ...bothSides(paintUv(slab((sx, sy, sz) => [sx ? 0.79 : 0.745, sy ? 1.14 : 0.62, sz ? 2.72 : lerp(2.36, 2.14, sy)]), 'primary')),
+    paintUv(slab((sx, sy, sz) => [sx ? 0.012 : -0.012, sz ? 0.45 + sy * 0.42 : 0.9 + sy * 0.19, sz ? 2.12 : 0.62])),
+    // Sayap depan: bilah utama turun di tengah, naik ke endplate; dua flap di atasnya
+    ...bothSides(paintUv(foil([[0, -2.84, 0.13, 0.3, 0.02, 0.03], [0.3, -2.8, 0.115, 0.32, 0.03, 0.035], [0.7, -2.72, 0.13, 0.34, 0.05, 0.035], [1.05, -2.6, 0.17, 0.34, 0.06, 0.03]]), 'primary')),
+    ...bothSides(paintUv(foil([[0.13, -2.62, 0.205, 0.2, 0.05, 0.022], [0.5, -2.53, 0.19, 0.24, 0.1, 0.026], [1.05, -2.38, 0.225, 0.22, 0.1, 0.022]]), 'accent')),
+    ...bothSides(paintUv(foil([[0.15, -2.47, 0.27, 0.16, 0.05, 0.018], [0.55, -2.36, 0.295, 0.2, 0.11, 0.022], [1.05, -2.22, 0.33, 0.18, 0.1, 0.018]]), 'primary')),
+    ...bothSides(paintUv(plate([[-2.76, 0.09, 0.2, 1.06], [-2.5, 0.07, 0.33, 1.07], [-2.2, 0.07, 0.43, 1.1], [-2.02, 0.09, 0.44, 1.13]]), 'primary')),
+    // Papan samping di depan sidepod
+    ...bothSides(paintUv(plate([[-0.86, 0.13, 0.36, 0.56], [-0.66, 0.11, 0.42, 0.63], [-0.42, 0.11, 0.34, 0.68]]), 'primary')),
+    ...bothSides(paintUv(plate([[-0.8, 0.19, 0.25, 0.585], [-0.6, 0.18, 0.27, 0.655], [-0.44, 0.17, 0.25, 0.69]], 0.022), 'accent')),
+    // Endplate sayap belakang: bagian bawah masuk ke dalam
+    ...bothSides(paintUv(plate([[2.12, 0.84, 1.1, 0.75], [2.3, 0.72, 1.16, 0.765], [2.55, 0.66, 1.17, 0.77], [2.74, 0.68, 1.17, 0.77]], 0.024), 'primary')),
+    ...bothSides(paintUv(plate([[2.24, 0.78, 0.84, 0.772], [2.55, 0.72, 0.83, 0.777], [2.73, 0.72, 0.83, 0.777]], 0.024), 'accent')),
     // Spion & T-cam
-    ...bothSides(paintUv(box(0.46, 0.68, 0.66, 0.77, -0.66, -0.54), 'primary')),
-    paintUv(box(-0.15, 0.15, 0.975, 1.02, 0.44, 0.52), 'accent'),
+    ...bothSides(paintUv(foil([[0.47, -0.67, 0.835, 0.13, 0, 0.1], [0.58, -0.67, 0.84, 0.13, 0, 0.115], [0.72, -0.64, 0.835, 0.1, 0, 0.09]]), 'primary')),
+    paintUv(box(-0.02, 0.02, 1.06, 1.16, 0.62, 0.72), 'dark'),
+    paintUv(foil([[-0.17, 0.58, 1.175, 0.13, 0, 0.03], [0, 0.55, 1.175, 0.2, 0, 0.045], [0.17, 0.58, 1.175, 0.13, 0, 0.03]]), 'accent'),
   ];
   return mergeGeometries(parts);
 }
@@ -414,25 +496,17 @@ function detailGeometry(): THREE.BufferGeometry {
     // Lantai: melebar di sidepod, menyempit sebelum ban belakang
     tint(slab((sx, sy, sz) => [sx ? (sz ? 0.82 : 0.6) : 0, sy ? 0.115 : 0.07, sz ? 0.35 : -0.85]), CARBON),
     tint(slab((sx, sy, sz) => [sx ? (sz ? 0.5 : 0.82) : 0, sy ? 0.115 : 0.07, sz ? 2.05 : 0.35]), CARBON),
-    // Sayap depan: bidang utama menyapu + pilar hidung
-    tint(wing(0, 1.04, -2.83, -2.62, 0.34, 0.1, 0.02, 0.035), CARBON),
-    tint(box(0.04, 0.07, 0.13, 0.25, -2.66, -2.48), CARBON),
-    // Kaki halo belakang & tangkai + kaca spion
-    arm([0.34, 0.83, 0.12], [0.3, 0.62, 0.2]),
-    arm([0.3, 0.6, -0.6], [0.5, 0.68, -0.6]),
-    tint(box(0.485, 0.655, 0.68, 0.75, -0.545, -0.53), 0x7dd3fc),
+    // Pilar hidung ke sayap depan
+    tint(box(0.045, 0.07, 0.12, 0.25, -2.74, -2.5), CARBON),
+    // Tangkai + kaca spion
+    arm([0.33, 0.66, -0.56], [0.56, 0.8, -0.6]),
+    tint(box(0.485, 0.7, 0.8, 0.875, -0.548, -0.54), 0x9fb4cc),
   ];
-  const halo = new THREE.TorusGeometry(0.36, 0.036, 5, 14, Math.PI)
-    .rotateX(-Math.PI / 2)
-    .scale(1, 1, 1.35)
-    .translate(0, 0.85, 0.08);
   return mergeGeometries([
     ...right,
     ...right.map(mirrored),
-    tint(halo, 0x1b2230),
-    tint(slab((sx, sy, sz) => [sx ? 0.028 : -0.028, sy ? lerp(0.66, 0.87, sz) : lerp(0.6, 0.82, sz), sz ? -0.37 : -0.64]), 0x1b2230),
     // Sayap belakang: bidang utama, beam wing, pylon, diffuser, lampu
-    tint(wing(-0.75, 0.75, 2.18, 2.18, 0.33, 0.9, 0.07, 0.045), CARBON),
+    tint(foil([[-0.76, 2.16, 0.95, 0.34, 0.05, 0.04], [-0.35, 2.13, 0.9, 0.36, 0.07, 0.05], [0.35, 2.13, 0.9, 0.36, 0.07, 0.05], [0.76, 2.16, 0.95, 0.34, 0.05, 0.04]]), CARBON),
     tint(wing(-0.75, 0.75, 2.3, 2.3, 0.2, 0.43, 0.06), CARBON),
     tint(box(-0.025, 0.025, 0.3, 0.92, 2.3, 2.42), CARBON),
     tint(slab((sx, sy, sz) => [sx ? 0.55 : -0.55, (sz ? 0.25 : 0.07) + sy * 0.035, sz ? 2.5 : 2.0]), CARBON),
@@ -449,27 +523,22 @@ function fineGeometry(): THREE.BufferGeometry {
     // Sirip di bawah sayap depan & pelat kecil di endplate
     ...[0.34, 0.52, 0.7].map((x) => tint(slab((sx, sy, sz) => [x + sx * 0.012 + sz * 0.05, sy ? 0.1 : 0.045, sz ? -2.36 : -2.7]), CARBON)),
     tint(wing(1.075, 1.16, -2.6, -2.52, 0.24, 0.17, 0.05, 0.014), CARBON),
-    // Celah antar elemen sayap depan
-    tint(wing(0.2, 1.0, -2.66, -2.5, 0.05, 0.142, 0.01, 0.01), 0x05070b),
     // Bargeboard bertingkat di depan sidepod dan pagar lantai
     ...[0, 1, 2, 3].map((k) => tint(slab((sx, sy, sz) => [0.5 + k * 0.07 + sx * 0.012 + sz * 0.05, sy ? 0.36 - k * 0.04 : 0.12, (sz ? -0.52 : -0.82) + k * 0.03]), CARBON)),
     ...[0, 1, 2].map((k) => tint(slab((sx, sy, sz) => [0.7 + sx * 0.012 + k * 0.04, sy ? 0.19 : 0.11, (sz ? 0.02 : -0.24) + k * 0.26]), ARM_GREY)),
     // Tepi lantai yang melengkung
     tint(slab((sx, sy, sz) => [sx ? (sz ? 0.7 : 0.88) : (sz ? 0.62 : 0.8), 0.12 + sx * 0.035 + sy * 0.012, sz ? 1.15 : -0.1]), CARBON),
     // Kisi-kisi panas di atas sidepod
-    ...[0, 1, 2, 3, 4].map((k) => tint(box(0.36, 0.56 - k * 0.025, 0.615 - k * 0.022, 0.628 - k * 0.022, 0.08 + k * 0.11, 0.115 + k * 0.11), 0x05070b)),
+    ...[0, 1, 2, 3, 4].map((k) => tint(box(0.38, 0.6 - k * 0.025, 0.672 - k * 0.01, 0.682 - k * 0.012, 0.0 + k * 0.1, 0.035 + k * 0.1), 0x05070b)),
     // Saluran rem dan cakram karbon di roda
     tint(box(0.72, 0.84, 0.27, 0.52, FRONT_AXLE_Z - 0.2, FRONT_AXLE_Z - 0.1), CARBON),
     tint(box(0.7, 0.82, 0.25, 0.54, REAR_AXLE_Z - 0.22, REAR_AXLE_Z - 0.1), CARBON),
     tint(new THREE.CylinderGeometry(0.17, 0.17, 0.03, 16).rotateZ(Math.PI / 2).translate(0.8, 0.38, FRONT_AXLE_Z), 0x4b4038),
-    // Batang kemudi dan sayap kecil di halo
+    // Batang kemudi
     arm([0.16, 0.34, FRONT_AXLE_Z - 0.16], [0.86, 0.36, FRONT_AXLE_Z - 0.16]),
-    tint(wing(0.3, 0.4, 0.0, 0.03, 0.09, 0.9, 0.03, 0.01), CARBON),
     // Sirip diffuser dan celah endplate belakang
     ...[0.14, 0.28, 0.42].map((x) => tint(slab((sx, sy, sz) => [x + sx * 0.012, sz ? 0.2 + sy * 0.06 : 0.07 + sy * 0.03, sz ? 2.5 : 2.05]), CARBON)),
     ...[0, 1, 2].map((k) => tint(box(0.791, 0.794, 0.96 + k * 0.05, 0.975 + k * 0.05, 2.3, 2.6), 0x05070b)),
-    // Baut dan dudukan spion
-    arm([0.33, 0.6, -0.5], [0.52, 0.68, -0.58]),
   ];
   return mergeGeometries([
     ...right,
@@ -481,9 +550,14 @@ function fineGeometry(): THREE.BufferGeometry {
     tint(new THREE.CylinderGeometry(0.004, 0.008, 0.16, 5).translate(0, 0.62, -1.2), METAL),
     tint(new THREE.CylinderGeometry(0.004, 0.004, 0.12, 5).translate(0.06, 0.64, -1.05), METAL),
     // Lubang udara airbox berbingkai dan sandaran kepala
-    tint(box(-0.13, 0.13, 0.8, 0.808, 0.285, 0.3), METAL),
-    tint(slab((sx, sy, sz) => [sx ? 0.2 : -0.2, sy ? 0.78 : 0.62, sz ? 0.24 : 0.16]), 0x1f2733),
-    // Setir dan dua tangan
+    tint(box(-0.09, 0.09, 0.93, 0.938, 0.24, 0.27), METAL),
+    tint(slab((sx, sy, sz) => [sx ? 0.2 : -0.2, sy ? 0.8 : 0.62, sz ? 0.24 : 0.16]), 0x1f2733),
+  ]);
+}
+
+/** Setir dan dua tangan yang diam; terpisah karena kamera helm menggantinya dengan yang berputar (Cockpit.ts). */
+function handsGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
     tint(box(-0.13, 0.13, 0.6, 0.71, -0.38, -0.36), 0x0b0f16),
     ...[-1, 1].map((s) => tint(new THREE.SphereGeometry(0.045, 8, 6).translate(s * 0.13, 0.66, -0.35), 0xe5e7eb)),
   ]);
@@ -505,10 +579,10 @@ export function wheelGeometry(width: number): THREE.BufferGeometry {
   const parts = [tint(new THREE.LatheGeometry(profile, WHEEL_SEGMENTS).rotateZ(Math.PI / 2), 0x14161c)];
   for (const s of [-1, 1]) {
     const dish = new THREE.CircleGeometry(0.256, WHEEL_SEGMENTS).rotateY((s * Math.PI) / 2);
-    parts.push(tint(dish.translate(s * (h - 0.055), 0, 0), 0x2b3340));
+    parts.push(tint(dish.translate(s * (h - 0.05), 0, 0), 0x1c212b));
     for (let k = 0; k < SPOKES; k++) {
       const spoke = new THREE.PlaneGeometry(0.026, 0.23).translate(0, 0.135, 0).rotateY((s * Math.PI) / 2);
-      parts.push(tint(spoke.rotateX((k / SPOKES) * Math.PI * 2).translate(s * (h - 0.04), 0, 0), 0x8b95a5));
+      parts.push(tint(spoke.rotateX((k / SPOKES) * Math.PI * 2).translate(s * (h - 0.036), 0, 0), 0x4a5363));
     }
     const hub = new THREE.CylinderGeometry(0.055, 0.07, 0.05, 8).rotateZ((-s * Math.PI) / 2);
     parts.push(tint(hub.translate(s * (h - 0.035), 0, 0), 0x9ca3af));
@@ -520,7 +594,7 @@ export function wheelGeometry(width: number): THREE.BufferGeometry {
 export function tyreRingGeometry(width: number): THREE.BufferGeometry {
   return mergeGeometries(
     [-1, 1].map((s) =>
-      new THREE.RingGeometry(0.288, 0.32, WHEEL_SEGMENTS)
+      new THREE.RingGeometry(0.302, 0.328, WHEEL_SEGMENTS)
         .rotateY((s * Math.PI) / 2)
         .translate(s * (width / 2 + 0.004), 0, 0)
     )
@@ -530,7 +604,7 @@ export function tyreRingGeometry(width: number): THREE.BufferGeometry {
 /** Flap DRS dalam koordinat engsel (tepi depan bawah); 0 rad = tertutup (miring). */
 const DRS_HINGE: V3 = [0, 0.985, 2.48];
 function drsGeometry(): THREE.BufferGeometry {
-  return paintUv(wing(-0.745, 0.745, 0, 0, 0.17, 0, 0.13), 'accent');
+  return paintUv(foil([[-0.745, 0, 0.014, 0.17, 0.13, 0.03], [0.745, 0, 0.014, 0.17, 0.13, 0.03]]), 'dark');
 }
 
 /** Geometri murni (tanpa DOM) supaya bisa diuji di node. */
@@ -539,6 +613,7 @@ export function buildCarGeometries() {
     body: bodyGeometry(),
     detail: detailGeometry(),
     fine: fineGeometry(),
+    hands: handsGeometry(),
     drs: drsGeometry(),
     frontWheel: wheelGeometry(FRONT_TYRE_WIDTH_M),
     rearWheel: wheelGeometry(REAR_TYRE_WIDTH_M),
@@ -599,13 +674,15 @@ export function createF1Car(
   livery: ReturnType<typeof liveryFor>,
   carNumber: number,
   tyreColor: number,
-  disposables: Disposables
+  disposables: Disposables,
+  /** Lebar kanvas livery; pajangan dari dekat butuh lebih tajam daripada 20 mobil di trek. */
+  liveryPx = ATLAS
 ): THREE.Group {
   const assets = carAssets(disposables);
   const car = new THREE.Group();
 
   const liveryCanvas = document.createElement('canvas');
-  liveryCanvas.width = liveryCanvas.height = ATLAS;
+  liveryCanvas.width = liveryCanvas.height = liveryPx;
   drawLivery(liveryCanvas, livery.primary, livery.secondary, livery.accent, livery.pattern, carNumber);
   const liveryTex = new THREE.CanvasTexture(liveryCanvas);
   liveryTex.colorSpace = THREE.SRGBColorSpace;
@@ -628,7 +705,8 @@ export function createF1Car(
   // Disembunyikan selama kamera kokpit: diganti interior dari Cockpit.ts
   const shell = [part(assets.body, bodyMat), part(assets.detail, assets.detailMat)];
   const fine = part(assets.fine, assets.detailMat, shell[1]);
-  fine.castShadow = false;
+  const hands = part(assets.hands, assets.detailMat, fine);
+  fine.castShadow = hands.castShadow = false;
   const drsFlap = new THREE.Group();
   drsFlap.position.set(...DRS_HINGE);
   car.add(drsFlap);
@@ -666,6 +744,7 @@ export function createF1Car(
   Object.assign(car.userData, {
     shell,
     fine,
+    hands,
     bodyMat,
     baseColor: new THREE.Color(0xffffff),
     livery: { ...livery, carNumber, canvas: liveryCanvas, texture: liveryTex },

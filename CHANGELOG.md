@@ -5,6 +5,12 @@ crashes, wrong values/config, race conditions, silent failures. Feature work,
 refactors, and performance-only changes are not listed here.
 Reverse-chronological, headings `## FE X.Y.Z (YYYY-MM-DD)`.
 
+## FE 0.0.18 (2026-12-27)
+- **Balapan berjalan di balik layar "putar HP" saat dimulai dengan HP tegak.** Perbaikan: balapan lokal ditahan sampai HP mendatar.
+- **HP yang memori grafisnya pernah habis bisa kehabisan lagi di setiap sesi.** Akar masalah: batas kualitas setelah kejadian itu tidak disimpan. Tes regresi: `test/autoQuality.test.ts`.
+- **Mode hemat baterai 30 FPS menurunkan gambar sampai terendah tanpa hasil.** Akar masalah: FPS yang dibatasi perangkat dianggap beban berat. Tes regresi: `test/autoQuality.test.ts`.
+- **Angka speedometer tiga digit menyentuh KM/H.** Perbaikan: lebar angka dibuat tetap untuk tiga digit.
+
 ## FE 0.0.17 (2026-12-27)
 - **Waktu kualifikasi pemain online yang finis terakhir bisa hilang.** Akar masalah: selesai tidaknya pemain lain dibaca dari posisi yang diproyeksikan ke depan, jadi kualifikasi ditutup sebelum waktunya tiba. Perbaikan: memakai laporan pemain itu sendiri. Tes regresi: `test/onlineSync.test.ts`.
 - **Lap terakhir balapan tidak masuk waktu lap terbaik.** Akar masalah: jam lap berhenti di langkah yang sama dengan garis finis. Tes regresi: `test/homeRaceUi.test.ts`.
