@@ -21,6 +21,8 @@ export interface TeamDef {
   driverNames: [string, string];
   /** Level pengalaman 0..100: menentukan urutan grid & kecepatan AI. */
   level: number;
+  /** Laju puncak mobil (km/h) tanpa DRS; dipakai fisika pemain & AI, dan ditampilkan saat memilih tim. */
+  topSpeedKmh: number;
 }
 
 const RECORDS: Array<[string, number, number, TrackRecord]> = [
@@ -50,9 +52,14 @@ function levelOf(record: TrackRecord): number {
   return LEVEL_PARTS.reduce((sum, [weight, value]) => sum + (weight * value(record)) / Math.max(...RECORDS.map((r) => value(r[3]))), 0);
 }
 
-export const F1_TEAMS: TeamDef[] = RECORDS.map(([id, color, roofColor, record]) => ({
-  id, color, roofColor, name: '', drivers: ['', ''], driverNames: ['', ''], level: Math.round(levelOf(record)),
-}));
+/** Laju puncak tim terlemah, dan tambahannya untuk tim berlevel 100. */
+const TOP_SPEED_MIN_KMH = 318;
+const TOP_SPEED_LEVEL_KMH = 18;
+
+export const F1_TEAMS: TeamDef[] = RECORDS.map(([id, color, roofColor, record]) => {
+  const level = Math.round(levelOf(record));
+  return { id, color, roofColor, name: '', drivers: ['', ''], driverNames: ['', ''], level, topSpeedKmh: Math.round(TOP_SPEED_MIN_KMH + (TOP_SPEED_LEVEL_KMH * level) / 100) };
+});
 
 const byLevel = F1_TEAMS.map((_, i) => i).sort((a, b) => F1_TEAMS[b].level - F1_TEAMS[a].level);
 

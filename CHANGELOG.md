@@ -5,6 +5,19 @@ crashes, wrong values/config, race conditions, silent failures. Feature work,
 refactors, and performance-only changes are not listed here.
 Reverse-chronological, headings `## FE X.Y.Z (YYYY-MM-DD)`.
 
+## FE 0.0.16 (2026-12-26)
+- **Suara mesin dan hujan mati di balapan online setelah tombol jeda ditekan.** Akar masalah: jeda diperiksa tanpa melihat bahwa balapan online berjalan terus.
+- **Garis hitam menyapu layar saat menikung.** Akar masalah: gantry iklan berdiri di tikungan, balok gelapnya dan bayangannya melintang di layar. Perbaikan: gantry hanya di jalan lurus dan tanpa bayangan. Tes regresi: `test/penalty.test.ts`.
+- **Kedipan hitam sekali saat kualitas gambar diturunkan otomatis.** Akar masalah: kanvas dikosongkan setelah digambar. Perbaikan: digambar ulang di bingkai yang sama.
+- **Penghitung FPS melaporkan terlalu tinggi di bawah 20 FPS.** Akar masalah: waktu bingkai dibatasi 50 ms sebelum dihitung.
+- **Tinggi widget LAP berbeda dari widget lain.** Perbaikan: 44 px.
+- **Tinggi chip status berbeda dari tombol DRV di sampingnya.** Perbaikan: keduanya 44 px.
+- **Balapan ulang mewarisi cuaca akhir balapan sebelumnya.** Perbaikan: cuaca awal dipasang lagi. Tes regresi: `test/raceWeather.test.ts`.
+- **Radio tim menyebut kehilangan posisi dan hal lain saat mobil diantar ke pit.** Perbaikan: selama itu hanya pesan soal pit yang keluar. Tes regresi: `test/teamRadio.test.ts`.
+- **Tombol Mulai balapan terpotong di layar pendek.** Perbaikan: kartu menu mengikuti tinggi layar.
+- **Mobil sulit keluar dari kerikil dan rumput.** Akar masalah: tenaga dorong dibatasi grip tanah yang sangat rendah, dan mundur baru bisa setelah rem dilepas. Tes regresi: `test/gravel.test.ts`.
+- **Dua mobil satu tim mengantre di teluk pit yang sama.** Perbaikan: tiap pembalap punya teluk sendiri. Tes regresi: `test/simulation.test.ts`, `test/pitLane.test.ts`.
+
 ## FE 0.0.15 (2026-12-25)
 - **Host yang memuat ulang halaman setelah membuat room keluar dari room.** Akar masalah: kode room tidak ada di alamat halaman. Perbaikan: kode room dicatat di alamat saat masuk room. Tes regresi: `test/onlineSync.test.ts`.
 - **Setelah membuka link room yang sudah bubar, muat ulang tidak kembali ke menu awal.** Tes regresi: `test/onlineSync.test.ts`.

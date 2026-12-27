@@ -468,6 +468,7 @@ export class MultiplayerService {
           if (startedAt > 0 && this.clockSynced()) {
             this.usedStartedAt = startedAt;
             sim.alignFormation((this.serverNow() - startedAt) / 1000);
+            sim.setWeatherSeed(`${roomCode}${startedAt}`);
           }
         }
         // Pemain yang masih di layar finis balapan sebelumnya belum ikut balapan ini

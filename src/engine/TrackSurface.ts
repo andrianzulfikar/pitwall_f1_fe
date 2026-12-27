@@ -143,6 +143,7 @@ export function buildRoad(
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+  asphaltMat.userData.surface = 'asphalt';
   disposables.push(map);
   const lapM = site.samples[site.samples.length - 1].s + site.samples[1].s;
   const road = addMesh(
@@ -310,6 +311,7 @@ export function buildGravel(group: THREE.Group, site: Site, runoff: Runoff, disp
   );
   disposables.push(map);
   const mat = new THREE.MeshLambertMaterial({ map, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  mat.userData.surface = 'gravel';
   addMesh(group, quads.build(), mat, disposables).receiveShadow = true;
 }
 
@@ -347,6 +349,7 @@ export function buildGround(
     polygonOffsetFactor: 2,
     polygonOffsetUnits: 2,
   });
+  mat.userData.surface = street ? 'solid' : data.desert ? 'gravel' : 'grass';
   disposables.push(map, mat);
 
   /** UV dari posisi dunia: tanah dan pita menyatu tanpa sambungan. */

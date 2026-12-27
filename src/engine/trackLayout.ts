@@ -61,7 +61,7 @@ export function buildTrackCurves(data: CircuitConfig) {
   };
 
   const { curve: pitCurve, straightStart, straightEnd } = buildPitCurve(data);
-  const pitLayout = buildPitLayout(pitCurve, straightStart, straightEnd, data.pitWidth, F1_TEAMS.length);
+  const pitLayout = buildPitLayout(pitCurve, straightStart, straightEnd, F1_TEAMS.length);
   return { trackCurve, pitCurve, pitLayout, bounds };
 }
 

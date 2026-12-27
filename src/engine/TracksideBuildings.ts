@@ -5,7 +5,7 @@ import { CircuitConfig } from './circuits';
 import { addMesh, Baker, canvasTexture, Disposables, Point, Quads, UvRect } from './geometry';
 import { PIT_BAY_SPACING_M, PitLayout } from './PitBays';
 import { FENCE_MIN_ELEVATION_M } from './RaceSimulation';
-import { BARRIER_OFFSET_M, GROUND_Y, inStand, isClear, PADDOCK_DEPTH_M, PointGrid, Sample, sampleCurve, Site, StandPlan, terrainY } from './trackLayout';
+import { BARRIER_OFFSET_M, BARRIER_SPACING_M, GROUND_Y, inStand, isClear, PADDOCK_DEPTH_M, PointGrid, Sample, sampleCurve, Site, StandPlan, terrainY } from './trackLayout';
 
 /** Panjang gedung & teluk tiap tim (m); sisanya celah antar tim untuk melipir masuk/keluar. */
 const BAY_LENGTH_M = 12;
@@ -18,6 +18,9 @@ const BUILDING_HEIGHT_M = 11.5;
 const BUILDING_DEPTH_M = 7;
 /** Ruang bebas di bawah gantry dari permukaan trek (m). */
 const GANTRY_CLEAR_M = 6;
+/** Gantry sponsor hanya di jalan yang lurus (kelengkungan 1/m) sejauh ini (m) di depan dan di belakangnya. */
+const GANTRY_STRAIGHT_M = 30;
+const GANTRY_MAX_K = 1 / 350;
 
 export function grandPrixName(data: CircuitConfig): string {
   return `${data.name.split(' 1:1')[0].toUpperCase()} GRAND PRIX`;
@@ -63,6 +66,32 @@ function signTexture(gpName: string): THREE.CanvasTexture {
   });
 }
 
+/** Isi ruangan yang lampunya menyala: garasi (tiga perempat bawah) dan jendela hospitality (seperempat atas). */
+function interiorTexture(): THREE.CanvasTexture {
+  return canvasTexture(256, 256, (ctx) => {
+    const warm = (y0: number, y1: number, top: string, bottom: string) => {
+      const g = ctx.createLinearGradient(0, y0, 0, y1);
+      g.addColorStop(0, top);
+      g.addColorStop(1, bottom);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, y0, 256, y1 - y0);
+    };
+    warm(0, 62, '#f3dfbb', '#b99a72');
+    ctx.fillStyle = 'rgba(60,28,8,0.75)';
+    for (const [x, h] of [[30, 26], [52, 30], [120, 24], [186, 31], [206, 27]]) ctx.fillRect(x, 62 - h, 11, h);
+    for (const x of [0, 84, 168, 252]) ctx.fillRect(x, 0, 4, 62);
+    warm(64, 256, '#f0dfc0', '#7d6a55');
+    ctx.fillStyle = '#fff6dc';
+    for (const x of [22, 100, 178]) ctx.fillRect(x, 74, 56, 7);
+    // Rak ban, lemari alat, dan layar
+    ctx.fillStyle = 'rgba(38,22,12,0.85)';
+    for (const x of [8, 34, 60]) for (const y of [150, 184, 218]) ctx.fillRect(x, y, 22, 30);
+    ctx.fillRect(176, 176, 70, 80);
+    ctx.fillStyle = '#7fd0ff';
+    for (const x of [104, 138]) ctx.fillRect(x, 118, 28, 18);
+  });
+}
+
 /** Papan menghadap -z (ke jalan pit / trek dari sisi pit). */
 function signFacingPit(quads: Quads, x: number, y: number, z: number, w: number, h: number, rect: UvRect): void {
   quads.rect([x + w / 2, y - h / 2, z], [x - w / 2, y - h / 2, z], [x - w / 2, y + h / 2, z], [x + w / 2, y + h / 2, z], rect);
@@ -72,7 +101,7 @@ function signFacingPit(quads: Quads, x: number, y: number, z: number, w: number,
  * Gedung pit per tim di kanan jalan pit: teluk servis beratap (tanpa tiang di sisi jalan, supaya mobil bisa melipir
  * masuk & keluar), garasi di belakangnya, garis teluk warna tim, dan papan nama tim.
  */
-function buildTeamPitBuildings(solid: Baker, signs: Quads, layout: PitLayout, pitWidth: number, pitY: number): void {
+function buildTeamPitBuildings(solid: Baker, signs: Quads, interiors: Quads, layout: PitLayout, pitWidth: number, pitY: number): void {
   const count = F1_TEAMS.length;
   const bayZ = layout.laneZ + layout.bayOffsetM;
   const frontZ = bayZ - BAY_HALF_DEPTH_M;
@@ -83,18 +112,24 @@ function buildTeamPitBuildings(solid: Baker, signs: Quads, layout: PitLayout, pi
   const apronDepth = garageZ + GARAGE_DEPTH_M / 2 - laneEdgeZ + 0.5;
   solid.box(count * PIT_BAY_SPACING_M + 10, 0.9, apronDepth, 0x7b8494, layout.centerX, pitY - 0.45 - 0.01, laneEdgeZ - 0.5 + apronDepth / 2);
 
+  // Pelataran teluk sisi pit wall, rata dengan jalan pit
+  const wallBayZ = layout.laneZ + Math.min(...layout.bays.map((b) => b.offsetM));
+  solid.box(count * PIT_BAY_SPACING_M + 10, 0.9, laneEdgeZ - pitWidth - wallBayZ + 3.4 + 0.5, 0x7b8494, layout.centerX, pitY - 0.45 - 0.01, (laneEdgeZ - pitWidth + 0.5 + wallBayZ - 3.4) / 2);
+
   F1_TEAMS.forEach((team, i) => {
-    const { x } = layout.bays[i];
+    const x = layout.teamX[i];
     solid.box(BAY_LENGTH_M, CANOPY_HEIGHT_M, GARAGE_DEPTH_M, 0xe2e8f0, x, CANOPY_HEIGHT_M / 2, garageZ);
     solid.box(BAY_LENGTH_M - 3, 3.4, 0.2, 0x0f172a, x, 1.9, garageZ - GARAGE_DEPTH_M / 2);
+    signFacingPit(interiors, x, 1.9, garageZ - GARAGE_DEPTH_M / 2 - 0.12, BAY_LENGTH_M - 3.4, 3.2, [0, 0, 1, 0.75]);
     solid.box(BAY_LENGTH_M, 0.4, BAY_HALF_DEPTH_M * 2 + GARAGE_DEPTH_M, team.roofColor, x, CANOPY_HEIGHT_M + 0.2, bayZ + GARAGE_DEPTH_M / 2);
     solid.box(BAY_LENGTH_M, 0.06, 0.35, team.color, x, pitY + 0.03, frontZ);
+    solid.box(BAY_LENGTH_M, 0.06, 0.35, team.color, x, pitY + 0.03, wallBayZ + 3.4);
     signFacingPit(signs, x, CANOPY_HEIGHT_M + 0.55, frontZ - 0.05, BAY_LENGTH_M, 1.5, teamRect(i));
   });
 }
 
 /** Gedung pit panjang, menara race control, motorhome, truk, medical center, podium. */
-function buildPaddock(solid: Baker, signs: Quads, layout: PitLayout, depthM: number): void {
+function buildPaddock(solid: Baker, signs: Quads, interiors: Quads, layout: PitLayout, depthM: number): void {
   const lastBayX = layout.bays[layout.bays.length - 1].x;
   const towerX = lastBayX + 18;
   const length = F1_TEAMS.length * PIT_BAY_SPACING_M + 4;
@@ -106,6 +141,8 @@ function buildPaddock(solid: Baker, signs: Quads, layout: PitLayout, depthM: num
   solid.box(length - 2, 2.6, 0.3, 0x1d2a44, cx, 7.3, frontZ - 0.1);
   solid.box(length - 2, 2.6, 0.3, 0x1d2a44, cx, 7.3, frontZ + BUILDING_DEPTH_M + 0.1);
   for (let x = -length / 2 + 6; x < length / 2; x += 10) solid.box(0.25, 2.6, 0.2, 0x8c97a8, cx + x, 7.3, frontZ - 0.25);
+  // Jendela hospitality yang menyala, satu ruang per 10 m
+  for (let x = -length / 2 + 1; x + 5 < length / 2; x += 5) signFacingPit(interiors, cx + x + 2.5, 7.3, frontZ - 0.28, 4.6, 2.3, [0, 0.76, 1, 1]);
   solid.box(length + 4, 0.45, BUILDING_DEPTH_M + 4, 0x2a3140, cx, BUILDING_HEIGHT_M + 0.2, midZ - 1.2);
   solid.box(length, 2.5, 0.3, 0x10131b, cx, 10, frontZ - 0.15);
   for (const x of [-length / 3, 0, length / 3]) signFacingPit(signs, cx + x, 10, frontZ - 0.32, 26, 2.4, GP_RECT);
@@ -186,9 +223,32 @@ export interface Banner {
   sponsor: number;
 }
 
+/**
+ * Tempat gantry sponsor: titik lurus terdekat dari posisi yang diinginkan. Di tikungan baloknya melintang miring dan
+ * menyapu seluruh layar sebagai garis hitam.
+ */
+export function gantrySpots(samples: Sample[], fits: (p: Sample) => boolean): Sample[] {
+  const n = samples.length;
+  const at = (i: number) => samples[((i % n) + n) % n];
+  const near = Math.ceil(GANTRY_STRAIGHT_M / BARRIER_SPACING_M);
+  const straight = (i: number) => {
+    for (let k = -near; k <= near; k++) if (Math.abs(at(i + k).k) > GANTRY_MAX_K) return false;
+    return true;
+  };
+  const reach = Math.floor(n * 0.06);
+  return [0.12, 0.25, 0.4, 0.55, 0.72, 0.88].flatMap((t) => {
+    const from = Math.floor(t * n);
+    for (let step = 0; step <= reach; step++) {
+      for (const i of step === 0 ? [from] : [from + step, from - step]) if (straight(i) && fits(at(i))) return [at(i)];
+    }
+    return [];
+  });
+}
+
 /** Gantry sponsor, pos marshal, dan layar TV — semuanya di belakang pagar. */
 function buildTrackside(
   solid: Baker,
+  gantries: Baker,
   signs: Quads,
   site: Site,
   stands: StandPlan[]
@@ -203,16 +263,14 @@ function buildTrackside(
     return p.h < FENCE_MIN_ELEVATION_M && isClear(site, x, z, margin) && !inStand(stands, x, z, 2);
   };
 
-  [0.12, 0.25, 0.4, 0.55, 0.72, 0.88].forEach((t, i) => {
-    const p = samples[Math.floor(t * n)];
-    const off = hw + BARRIER_OFFSET_M + 0.6;
-    if (!free(p, -off, 8.5) || !free(p, off, 8.5)) return;
+  const off = hw + BARRIER_OFFSET_M + 0.6;
+  gantrySpots(samples, (p) => free(p, -off, 8.5) && free(p, off, 8.5)).forEach((p, i) => {
     const top = p.y + GANTRY_CLEAR_M + 1.8;
     for (const side of [-1, 1]) {
       const [x, z] = beside(p, side * off);
-      solid.box(0.6, top - GROUND_Y, 0.6, 0x1a1f2b, x, (top + GROUND_Y) / 2, z, yawOf(p));
+      gantries.box(0.6, top - GROUND_Y, 0.6, 0x1a1f2b, x, (top + GROUND_Y) / 2, z, yawOf(p));
     }
-    solid.box(off * 2, 1.8, 0.6, 0x10131b, p.x, top - 0.9, p.z, yawOf(p));
+    gantries.box(off * 2, 1.8, 0.6, 0x475569, p.x, top - 0.9, p.z, yawOf(p));
     // Tiga panel iklan menghadap mobil yang datang
     const y0 = top - 1.75;
     for (let k = -1; k <= 1; k++) {
@@ -262,18 +320,26 @@ export function buildBuildings(
 ): Banner[] {
   const solid = new Baker();
   const signs = new Quads();
-  buildTeamPitBuildings(solid, signs, pitLayout, data.pitWidth, pitY);
-  buildPaddock(solid, signs, pitLayout, data.paddockDepthM ?? PADDOCK_DEPTH_M);
+  const interiors = new Quads();
+  buildTeamPitBuildings(solid, signs, interiors, pitLayout, data.pitWidth, pitY);
+  buildPaddock(solid, signs, interiors, pitLayout, data.paddockDepthM ?? PADDOCK_DEPTH_M);
   // Pit wall di antara tepi trek & jalan pit
   const wallH = Math.max(0.2, start.y) + 1.1;
   solid.box(F1_TEAMS.length * PIT_BAY_SPACING_M, wallH, 0.8, 0x2b3446, pitLayout.centerX, wallH / 2, 20 + data.trackWidth * 0.5 + 0.4);
   buildStartGantry(group, solid, signs, data, start, disposables);
-  const banners = buildTrackside(solid, signs, site, stands);
+  const gantries = new Baker();
+  const banners = buildTrackside(solid, gantries, signs, site, stands);
   solid.build(group, disposables);
+  gantries.build(group, disposables, false);
 
   const map = signTexture(grandPrixName(data));
   disposables.push(map);
   addMesh(group, signs.build(), new THREE.MeshBasicMaterial({ map }), disposables);
+  const glow = interiorTexture();
+  disposables.push(glow);
+  const glowMat = new THREE.MeshLambertMaterial({ color: 0x20180f, emissive: 0xffffff, emissiveMap: glow, emissiveIntensity: 0.95 });
+  glowMat.userData.nightGlow = 2.2;
+  addMesh(group, interiors.build(), glowMat, disposables);
   return banners;
 }
 

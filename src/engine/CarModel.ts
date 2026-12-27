@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { patchCarPaint } from './Surface';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export type LiveryPattern = 'stripe' | 'chevron' | 'split' | 'pinstripe' | 'arrow';
@@ -283,18 +284,47 @@ const BODY_SECTIONS: Array<[number, number, number, number, number]> = [
   [2.45, 0.05, 0.22, 0.36, 0],
 ];
 const AIRBOX_SEGMENT = 7;
+/** Irisan tambahan per ruas supaya bodi melengkung halus. */
+const SMOOTH = 3;
+
+/** Irisan di antara dua irisan asli (Catmull-Rom), dibatasi keduanya supaya tidak menggelembung. */
+export function smoothSections<T extends number[]>(sections: T[]): T[] {
+  const out: T[] = [];
+  for (let i = 0; i < sections.length - 1; i++) {
+    const [p0, p1, p2, p3] = [sections[Math.max(0, i - 1)], sections[i], sections[i + 1], sections[Math.min(sections.length - 1, i + 2)]];
+    for (let k = 0; k < SMOOTH; k++) {
+      const t = k / SMOOTH;
+      out.push(p1.map((b, c) => {
+        if (c === 0) return lerp(b, p2[c], t);
+        const [a, d, e] = [p0[c], p2[c], p3[c]];
+        const v = 0.5 * (2 * b + (d - a) * t + (2 * a - 5 * b + 4 * d - e) * t * t + (3 * b - a - 3 * d + e) * t * t * t);
+        return THREE.MathUtils.clamp(v, Math.min(b, d), Math.max(b, d));
+      }) as T);
+    }
+  }
+  out.push(sections[sections.length - 1]);
+  return out;
+}
+
+/** Sudut irisan dibulatkan: sisi j menjadi titik 2j dan 2j+1. */
+const roundRing = (ring: V3[], cut = 0.22): V3[] =>
+  ring.flatMap((a, j) => {
+    const b = ring[(j + 1) % ring.length];
+    const mix = (t: number): V3 => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+    return [mix(cut), mix(1 - cut)];
+  });
 
 function bodyLoft(): THREE.BufferGeometry {
-  const rings = BODY_SECTIONS.map(([z, w, yb, yt, dip]) => {
+  const rings = smoothSections(BODY_SECTIONS).map(([z, w, yb, yt, dip]) => {
     const h = yt - yb;
     const right: Array<[number, number]> = [[0.62, yb], [1, yb + h * 0.3], [0.88, yb + h * 0.68], [0.55, yt], [0.22, yt - dip]];
     const left = right.map(([x, y]) => [-x, y]).reverse();
-    return [left[4], ...right, ...left.slice(0, 4)].map(([x, y]): V3 => [x * w, y, z]);
+    return roundRing([left[4], ...right, ...left.slice(0, 4)].map(([x, y]): V3 => [x * w, y, z]));
   });
   const sides = rings[0].length;
   return paintUv(loft(rings), (t) => {
-    const seg = Math.floor(t / (sides * 2));
-    const j = Math.floor(t / 2) % sides;
+    const seg = Math.floor(t / (sides * 2 * SMOOTH));
+    const j = Math.floor((Math.floor(t / 2) % sides) / 2);
     if (seg >= BODY_SECTIONS.length - 1 || j < 4 || j > 6) return null;
     const cockpit = BODY_SECTIONS[seg][4] + BODY_SECTIONS[seg + 1][4] > 0;
     return cockpit || seg === AIRBOX_SEGMENT ? 'dark' : null;
@@ -313,21 +343,21 @@ const POD_INNER_X = 0.14;
 
 /** side = 1 kanan, -1 kiri. UV dipetakan setelah dicermin, supaya nomor tidak terbalik. */
 function sidepod(side: 1 | -1): THREE.BufferGeometry {
-  const rings = POD_SECTIONS.map(([z, xo, yb, yt]): V3[] => [
+  const rings = smoothSections(POD_SECTIONS).map(([z, xo, yb, yt]): V3[] => roundRing([
     [POD_INNER_X, yb, z],
     [xo - 0.13, yb, z],
     [xo, yb + (yt - yb) * 0.55, z],
     [xo - 0.025, yt - 0.045, z],
     [xo - 0.13, yt, z],
     [POD_INNER_X, yt, z],
-  ]);
-  const inletStart = (POD_SECTIONS.length - 1) * rings[0].length * 2;
+  ], 0.12));
+  const inletStart = (rings.length - 1) * rings[0].length * 2;
   const geo = side > 0 ? loft(rings) : mirrored(loft(rings));
   return paintUv(geo, (t) => (t >= inletStart && t < inletStart + rings[0].length ? 'dark' : null));
 }
 
 function helmet(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(0.17, 10, 7).translate(0, 0.73, -0.05).toNonIndexed();
+  const geo = new THREE.SphereGeometry(0.17, 18, 12).translate(0, 0.73, -0.05).toNonIndexed();
   return paintUv(geo, (_, c) => (c.z < -0.14 && Math.abs(c.y - 0.75) < 0.06 ? 'accent' : 'white'));
 }
 
@@ -412,12 +442,60 @@ function detailGeometry(): THREE.BufferGeometry {
   ]);
 }
 
+/** Detail kecil yang hanya digambar saat mobil dekat: satu draw call, dipakai bersama 20 mobil. */
+function fineGeometry(): THREE.BufferGeometry {
+  const METAL = 0x9aa3b2;
+  const right = [
+    // Sirip di bawah sayap depan & pelat kecil di endplate
+    ...[0.34, 0.52, 0.7].map((x) => tint(slab((sx, sy, sz) => [x + sx * 0.012 + sz * 0.05, sy ? 0.1 : 0.045, sz ? -2.36 : -2.7]), CARBON)),
+    tint(wing(1.075, 1.16, -2.6, -2.52, 0.24, 0.17, 0.05, 0.014), CARBON),
+    // Celah antar elemen sayap depan
+    tint(wing(0.2, 1.0, -2.66, -2.5, 0.05, 0.142, 0.01, 0.01), 0x05070b),
+    // Bargeboard bertingkat di depan sidepod dan pagar lantai
+    ...[0, 1, 2, 3].map((k) => tint(slab((sx, sy, sz) => [0.5 + k * 0.07 + sx * 0.012 + sz * 0.05, sy ? 0.36 - k * 0.04 : 0.12, (sz ? -0.52 : -0.82) + k * 0.03]), CARBON)),
+    ...[0, 1, 2].map((k) => tint(slab((sx, sy, sz) => [0.7 + sx * 0.012 + k * 0.04, sy ? 0.19 : 0.11, (sz ? 0.02 : -0.24) + k * 0.26]), ARM_GREY)),
+    // Tepi lantai yang melengkung
+    tint(slab((sx, sy, sz) => [sx ? (sz ? 0.7 : 0.88) : (sz ? 0.62 : 0.8), 0.12 + sx * 0.035 + sy * 0.012, sz ? 1.15 : -0.1]), CARBON),
+    // Kisi-kisi panas di atas sidepod
+    ...[0, 1, 2, 3, 4].map((k) => tint(box(0.36, 0.56 - k * 0.025, 0.615 - k * 0.022, 0.628 - k * 0.022, 0.08 + k * 0.11, 0.115 + k * 0.11), 0x05070b)),
+    // Saluran rem dan cakram karbon di roda
+    tint(box(0.72, 0.84, 0.27, 0.52, FRONT_AXLE_Z - 0.2, FRONT_AXLE_Z - 0.1), CARBON),
+    tint(box(0.7, 0.82, 0.25, 0.54, REAR_AXLE_Z - 0.22, REAR_AXLE_Z - 0.1), CARBON),
+    tint(new THREE.CylinderGeometry(0.17, 0.17, 0.03, 16).rotateZ(Math.PI / 2).translate(0.8, 0.38, FRONT_AXLE_Z), 0x4b4038),
+    // Batang kemudi dan sayap kecil di halo
+    arm([0.16, 0.34, FRONT_AXLE_Z - 0.16], [0.86, 0.36, FRONT_AXLE_Z - 0.16]),
+    tint(wing(0.3, 0.4, 0.0, 0.03, 0.09, 0.9, 0.03, 0.01), CARBON),
+    // Sirip diffuser dan celah endplate belakang
+    ...[0.14, 0.28, 0.42].map((x) => tint(slab((sx, sy, sz) => [x + sx * 0.012, sz ? 0.2 + sy * 0.06 : 0.07 + sy * 0.03, sz ? 2.5 : 2.05]), CARBON)),
+    ...[0, 1, 2].map((k) => tint(box(0.791, 0.794, 0.96 + k * 0.05, 0.975 + k * 0.05, 2.3, 2.6), 0x05070b)),
+    // Baut dan dudukan spion
+    arm([0.33, 0.6, -0.5], [0.52, 0.68, -0.58]),
+  ];
+  return mergeGeometries([
+    ...right,
+    ...right.map(mirrored),
+    // Knalpot, dudukan jack, lampu hujan, dan antena
+    tint(new THREE.CylinderGeometry(0.055, 0.065, 0.3, 14, 1, true).rotateX(Math.PI / 2).translate(0, 0.46, 2.22), METAL),
+    tint(new THREE.CircleGeometry(0.052, 14).translate(0, 0.46, 2.2), 0x120c0a),
+    ...[0, 1, 2].map((k) => tint(box(-0.06, 0.06, 0.275 + k * 0.028, 0.293 + k * 0.028, 2.52, 2.528), 0xff3b30)),
+    tint(new THREE.CylinderGeometry(0.004, 0.008, 0.16, 5).translate(0, 0.62, -1.2), METAL),
+    tint(new THREE.CylinderGeometry(0.004, 0.004, 0.12, 5).translate(0.06, 0.64, -1.05), METAL),
+    // Lubang udara airbox berbingkai dan sandaran kepala
+    tint(box(-0.13, 0.13, 0.8, 0.808, 0.285, 0.3), METAL),
+    tint(slab((sx, sy, sz) => [sx ? 0.2 : -0.2, sy ? 0.78 : 0.62, sz ? 0.24 : 0.16]), 0x1f2733),
+    // Setir dan dua tangan
+    tint(box(-0.13, 0.13, 0.6, 0.71, -0.38, -0.36), 0x0b0f16),
+    ...[-1, 1].map((s) => tint(new THREE.SphereGeometry(0.045, 8, 6).translate(s * 0.13, 0.66, -0.35), 0xe5e7eb)),
+  ]);
+}
+
 const TYRE_RADIUS = 0.38;
 export const FRONT_TYRE_WIDTH_M = 0.32;
 const REAR_TYRE_WIDTH_M = 0.36;
 const FRONT_AXLE_Z = -1.65;
 const REAR_AXLE_Z = 1.62;
-const WHEEL_SEGMENTS = 20;
+const WHEEL_SEGMENTS = 28;
+const SPOKES = 10;
 
 /** Ban (bahu membulat) + velg berjari-jari di kedua sisi; sumbu putar = x. */
 export function wheelGeometry(width: number): THREE.BufferGeometry {
@@ -428,9 +506,9 @@ export function wheelGeometry(width: number): THREE.BufferGeometry {
   for (const s of [-1, 1]) {
     const dish = new THREE.CircleGeometry(0.256, WHEEL_SEGMENTS).rotateY((s * Math.PI) / 2);
     parts.push(tint(dish.translate(s * (h - 0.055), 0, 0), 0x2b3340));
-    for (let k = 0; k < 5; k++) {
-      const spoke = new THREE.PlaneGeometry(0.045, 0.23).translate(0, 0.135, 0).rotateY((s * Math.PI) / 2);
-      parts.push(tint(spoke.rotateX((k / 5) * Math.PI * 2).translate(s * (h - 0.04), 0, 0), 0x8b95a5));
+    for (let k = 0; k < SPOKES; k++) {
+      const spoke = new THREE.PlaneGeometry(0.026, 0.23).translate(0, 0.135, 0).rotateY((s * Math.PI) / 2);
+      parts.push(tint(spoke.rotateX((k / SPOKES) * Math.PI * 2).translate(s * (h - 0.04), 0, 0), 0x8b95a5));
     }
     const hub = new THREE.CylinderGeometry(0.055, 0.07, 0.05, 8).rotateZ((-s * Math.PI) / 2);
     parts.push(tint(hub.translate(s * (h - 0.035), 0, 0), 0x9ca3af));
@@ -460,6 +538,7 @@ export function buildCarGeometries() {
   return {
     body: bodyGeometry(),
     detail: detailGeometry(),
+    fine: fineGeometry(),
     drs: drsGeometry(),
     frontWheel: wheelGeometry(FRONT_TYRE_WIDTH_M),
     rearWheel: wheelGeometry(REAR_TYRE_WIDTH_M),
@@ -488,11 +567,13 @@ function shadowTexture(): THREE.CanvasTexture {
 
 function buildCarAssets() {
   const shadowMap = shadowTexture();
+  const detailMat = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 30, specular: 0x222222 });
+  patchCarPaint(detailMat, 0.45);
   return {
     ...buildCarGeometries(),
     shadow: new THREE.PlaneGeometry(2.7, 6.2).rotateX(-Math.PI / 2),
     warn: new THREE.BoxGeometry(0.2, 0.14, 0.08),
-    detailMat: new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 30, specular: 0x222222 }),
+    detailMat,
     wheelMat: new THREE.MeshLambertMaterial({ vertexColors: true }),
     warnMat: new THREE.MeshBasicMaterial({ color: 0xff2222 }),
     shadowMap,
@@ -531,6 +612,7 @@ export function createF1Car(
   liveryTex.anisotropy = 4;
   // Warna material = putih (tidak mengubah livery); kerusakan menggelapkannya lewat lerp di SceneManager
   const bodyMat = new THREE.MeshPhongMaterial({ color: 0xffffff, map: liveryTex, shininess: 70, specular: 0x333333 });
+  patchCarPaint(bodyMat, 1);
   const tyreMat = new THREE.MeshLambertMaterial({ color: tyreColor });
   disposables.push(liveryTex, bodyMat, tyreMat);
 
@@ -545,6 +627,8 @@ export function createF1Car(
   car.children[0].castShadow = false;
   // Disembunyikan selama kamera kokpit: diganti interior dari Cockpit.ts
   const shell = [part(assets.body, bodyMat), part(assets.detail, assets.detailMat)];
+  const fine = part(assets.fine, assets.detailMat, shell[1]);
+  fine.castShadow = false;
   const drsFlap = new THREE.Group();
   drsFlap.position.set(...DRS_HINGE);
   car.add(drsFlap);
@@ -581,6 +665,7 @@ export function createF1Car(
 
   Object.assign(car.userData, {
     shell,
+    fine,
     bodyMat,
     baseColor: new THREE.Color(0xffffff),
     livery: { ...livery, carNumber, canvas: liveryCanvas, texture: liveryTex },
