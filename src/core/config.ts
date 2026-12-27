@@ -5,6 +5,13 @@ export const kAppEnv = import.meta.env?.MODE === 'production' ? 'prod' : 'local'
 export const DEFAULT_TOTAL_LAPS = 5;
 export const MAX_TOTAL_LAPS = 30;
 export const LAP_OPTIONS = [1, 3, 5, 10, 15, 20, 30] as const;
+/** Lap kualifikasi sebelum lap formasi; batas atasnya sama dengan MAX_QUALI_LAPS di LobbyFn (BE). */
+export const QUALI_LAP_OPTIONS = [1, 2, 3, 5] as const;
+export const DEFAULT_QUALI_LAPS = 1;
+
+export function parseQualiLaps(raw: unknown): number {
+  return QUALI_LAP_OPTIONS.find((n) => n === Number(raw)) ?? DEFAULT_QUALI_LAPS;
+}
 
 /** Nama pemain masuk ke innerHTML HUD: buang karakter HTML di sini, jangan hanya mengandalkan filter BE. */
 export function cleanPlayerName(raw: unknown): string {

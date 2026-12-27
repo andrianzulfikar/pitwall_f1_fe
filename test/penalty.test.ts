@@ -30,14 +30,17 @@ function duel(playerKmh: number, otherKmh: number, gapM = 5) {
 }
 
 test('Penalti: hanya yang bersalah, makin berat makin lama, paling banyak 5 detik', () => {
-  assert.deepEqual([rear(5), rear(20), rear(50), rear(120), rear(120, true)], [null, 'light', 'careless', 'reckless', null]);
-  assert.deepEqual([side(0.5, 0), side(1.5, 0), side(3, 0), side(6, 0)], [null, 'light', 'careless', 'reckless']);
+  assert.deepEqual([rear(20), rear(40), rear(80), rear(120), rear(120, true)], [null, 'light', 'careless', 'reckless', null]);
+  assert.deepEqual([side(2, 0), side(3, 0), side(5, 0), side(8, 0)], [null, 'light', 'careless', 'reckless']);
   assert.deepEqual([side(3, 3), side(0, 4), side(-2, 5)], [null, null, null], 'saling mendekat atau lawan yang masuk');
+  assert.equal(judgeContact({ rearEnd: true, ahead: false, closingKmh: 150, towardMs: 0, otherTowardMs: 2 }), null, 'lawan memotong lalu mengerem');
+  assert.equal(judgeContact({ rearEnd: false, ahead: true, closingKmh: -40, towardMs: 8, otherTowardMs: 0 }), null, 'ditabrak dari belakang di sudut bodi');
+  assert.equal(judgeContact({ rearEnd: false, ahead: true, closingKmh: -2, towardMs: 8, otherTowardMs: 0 }), 'reckless', 'bersisian, memepet lawan');
 });
 
-test('Penalti: senggolan ringan pertama peringatan, berikutnya dihukum, totalnya dibatasi', () => {
+test('Penalti: dua pelanggaran pertama peringatan, berikutnya dihukum, totalnya dibatasi', () => {
   setLang('id');
-  const { sim, p, o, collide } = duel(200, 180);
+  const { sim, p, o, collide } = duel(215, 180);
   collide();
   assert.deepEqual([p.offences, p.penaltySec ?? 0], [1, 0]);
   assert.equal(chipContent(sim, p, true).text, 'PERINGATAN: MENABRAK');
@@ -49,7 +52,10 @@ test('Penalti: senggolan ringan pertama peringatan, berikutnya dihukum, totalnya
   };
   // Dipisah dulu supaya jeda benturan habis
   p.trackT = 0.1;
-  again(20);
+  again(70);
+  assert.deepEqual([p.offences, p.penaltySec ?? 0], [2, 0]);
+  p.trackT = 0.1;
+  again(35);
   assert.equal(p.penaltySec, 2);
   assert.equal(chipContent(sim, p, true).text, 'PENALTI 2 DETIK DI PIT');
   p.trackT = 0.1;
@@ -57,18 +63,42 @@ test('Penalti: senggolan ringan pertama peringatan, berikutnya dihukum, totalnya
   assert.equal(p.penaltySec, 5);
 });
 
-test('Penalti: tidak ada saat ditabrak, saat latihan, saat disetir otomatis, dan untuk AI', () => {
+test('Penalti: tidak ada saat ditabrak, saat kualifikasi, saat disetir otomatis, dan untuk AI', () => {
   const hit = duel(150, 260, -5);
   hit.collide();
   assert.deepEqual([hit.p.offences, hit.o.offences], [undefined, undefined]);
-  const practice = duel(260, 150);
-  practice.sim.racePhase = 'formation';
-  practice.collide();
-  assert.equal(practice.p.offences, undefined);
+  const quali = duel(260, 150);
+  quali.sim.racePhase = 'formation';
+  quali.collide();
+  assert.equal(quali.p.offences, undefined);
   const auto = duel(260, 150);
   auto.sim.manualDriveEnabled = false;
   auto.collide();
   assert.equal(auto.p.offences, undefined);
+});
+
+test('Penalti: yang ditabrak lalu terpental ke mobil lain tidak dihukum; tabrakan ringan di lap pertama juga tidak', () => {
+  const { sim, p, o, collide } = duel(150, 280, -5);
+  const third = sim.drivers[2];
+  collide();
+  // Pantulan benturan melempar pemain ke samping, kencang, ke mobil ketiga
+  for (let i = 0; i < 20; i++) {
+    p.laneOffset -= 0.4;
+    collide(0.05);
+  }
+  Object.assign(third, { trackT: p.trackT, totalProgress: p.totalProgress, laneOffset: p.laneOffset - 1.8, speedKmh: p.speedKmh });
+  p.laneOffset -= 0.2;
+  o.trackT = 0.6;
+  collide(0.02);
+  assert.ok(Math.abs(third.lateralVelocity) > 1, 'benturan kedua terjadi');
+  assert.deepEqual([p.offences, p.penaltySec], [undefined, undefined]);
+
+  for (const [lap, offences] of [[1, undefined], [2, 1]] as const) {
+    const d = duel(240, 180);
+    d.p.lap = lap;
+    d.collide();
+    assert.equal(d.p.offences, offences, `lap ${lap}`);
+  }
 });
 
 test('Penalti dijalani di pit: mobil diam dulu, baru kru bekerja, lalu lunas', () => {

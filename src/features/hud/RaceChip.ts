@@ -38,9 +38,14 @@ export function chipContent(sim: RaceSimulation, d: DriverState, manualOn: boole
   if (sim.racePhase === 'racing' && finished && d.penaltySec) return { kind: 'mustpit', text: t('WAKTU FINIS +{n} DETIK', { n: d.penaltySec }) };
   if (sim.racePhase === 'finished') return { kind: 'wait', text: 'FINISH', icon: 'flag', label: t('Finis') };
   const stage = sim.warmupStage(d);
-  // Tanpa lap latihan, mobil di belakang garis (progres negatif) masih dilaporkan 'practice' oleh mesin
-  if (stage === 'practice' && sim.practiceLaps > 0) return { kind: 'formation', text: `PRACTICE LAP ${sim.practiceLap(d)}/${sim.practiceLaps}` };
-  if (stage === 'practice' || stage === 'formation') return { kind: 'formation', text: 'FORMATION LAP' };
+  if (stage === 'quali') {
+    if (sim.qualiClosed) return { kind: 'formation', text: t('KUALIFIKASI SELESAI') };
+    if (sim.qualiDone(d)) return { kind: 'wait', text: t('MENUNGGU {n} PEMBALAP', { n: sim.drivers.filter((o) => !sim.qualiDone(o)).length }) };
+    if (d.pitState !== 'track') return { kind: 'pit', text: 'PIT EXIT' };
+    const lap = sim.qualiLap(d);
+    return { kind: 'formation', text: lap === 0 ? 'OUT LAP' : `QUALIFYING LAP ${lap}/${sim.qualiLaps}` };
+  }
+  if (stage === 'formation') return { kind: 'formation', text: 'WARM-UP LAP' };
   if (stage === 'grid') {
     // Online: kotaknya belum final (grid room bisa berbeda), jadi nomornya tidak ditampilkan
     const slot = sim.isOnlineRace() ? undefined : d.gridSlot;

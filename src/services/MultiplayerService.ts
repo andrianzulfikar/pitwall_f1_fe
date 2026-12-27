@@ -1,5 +1,5 @@
 import { Client, Room } from 'colyseus.js';
-import { cleanPlayerName, TimeOfDay } from '../core/config';
+import { cleanPlayerName, DEFAULT_QUALI_LAPS, TimeOfDay } from '../core/config';
 import { logger } from '../core/logger';
 import { ErsMode, PaceMode, PitState, RaceSimulation, TyreCompound, Weather } from '../engine/RaceSimulation';
 
@@ -45,6 +45,8 @@ export interface LobbyRoomInfo {
   startedAt?: number;
   /** Jumlah lap pilihan host (LobbyFn BE 0.0.6+; kosong dari BE lama). */
   totalLaps?: number;
+  /** Lap kualifikasi pilihan host (LobbyFn BE 0.0.11+; kosong dari BE lama). */
+  qualiLaps?: number;
   weather?: Weather;
   timeOfDay?: TimeOfDay;
 }
@@ -62,6 +64,15 @@ export interface ConnectRoomOptions {
   circuitId?: string;
   createNew?: boolean;
   totalLaps?: number;
+}
+
+/** Bagian baris sync yang menetapkan hasil kualifikasi dan grid bersama. */
+interface SharedRow {
+  sessionId: string;
+  grid?: number[];
+  gridAt?: number;
+  quali?: number[];
+  qualiAt?: number;
 }
 
 interface RemoteCarData {
@@ -102,6 +113,8 @@ export class MultiplayerService {
   private httpPeerSlots = new Map<string, number>();
   /** Grid bersama balapan ini (`at` = waktu server ditetapkan); dikirim ulang tiap sync supaya bertahan saat host keluar. */
   private grid: { order: number[]; at: number } | null = null;
+  /** Hasil kualifikasi bersama (ms, indeks = id - 1), dibagikan dengan cara yang sama. */
+  private quali: { times: number[]; at: number } | null = null;
   /** Selisih jam server − jam lokal (ms), dari sampel dengan RTT terkecil. */
   private serverOffsetMs = 0;
   private bestRttMs = Infinity;
@@ -306,7 +319,7 @@ export class MultiplayerService {
   }
 
   /** Simpan/perbarui room di LobbyFn. Hanya untuk host: LobbyFn menolak tulisan dari pemain lain. */
-  public registerHostedRoom(roomCode: string, roomId: string, circuitId: string, players: number, started: boolean, totalLaps: number, weather: Weather = 'dry', timeOfDay: TimeOfDay = 'day'): void {
+  public registerHostedRoom(roomCode: string, roomId: string, circuitId: string, players: number, started: boolean, totalLaps: number, weather: Weather = 'dry', timeOfDay: TimeOfDay = 'day', qualiLaps = DEFAULT_QUALI_LAPS): void {
     this.currentRoomCode = roomCode;
     this.currentRoomId = roomId;
     this.httpCircuitId = circuitId;
@@ -322,6 +335,7 @@ export class MultiplayerService {
         players,
         started,
         totalLaps,
+        qualiLaps,
         weather,
         timeOfDay,
         driverId: this.driverId,
@@ -406,10 +420,14 @@ export class MultiplayerService {
         // Mundur dikirim sebagai laju 0: layar lain memproyeksikan laju selalu ke depan
         const speedKmh = sim.isReversing(myDriver.id) ? 0 : myDriver.speedKmh;
         const lead = myDriver.pitState === 'track' ? sim.progressPerSec(speedKmh) * (Number.isFinite(this.bestRttMs) ? this.bestRttMs / 2000 : 0) : 0;
+        // Lap terakhir kualifikasi baru dianggap selesai setelah garisnya benar-benar dilewati, supaya waktunya ikut terkirim
+        const ahead = myDriver.totalProgress + lead;
+        const totalProgress = sim.racePhase === 'formation' && sim.qualiLaps > 0 && !sim.qualiDone(myDriver) ? Math.min(ahead, sim.qualiLaps - 1e-6) : ahead;
         // Balapan ditutup sebelum mobil ini finis: posisi lamanya tidak boleh terbaca sebagai peserta balapan berikutnya
         const missedFinish = sim.racePhase === 'finished' && !myDriver.finishedAt;
         // Milik balapan sebelumnya (mis. sebelum restart) tidak dikirim lagi
         const held = this.grid && this.gridInThisRace(this.grid.at, sim) ? this.grid : null;
+        const quali = this.quali && this.gridInThisRace(this.quali.at, sim) ? this.quali : null;
         const res = await fetch(`${this.apiUrl}/lobby/sync`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -423,7 +441,7 @@ export class MultiplayerService {
             laneOffset: myDriver.laneOffset,
             speedKmh,
             lap: spectating || missedFinish ? SPECTATOR_LAP : myDriver.lap,
-            totalProgress: myDriver.totalProgress + lead,
+            totalProgress,
             tyreCompound: myDriver.tyreCompound,
             carColor: getMyCarColor?.() || '#10b981',
             driverId: spectating ? 0 : myDriverId,
@@ -431,7 +449,9 @@ export class MultiplayerService {
             pitT: sim.toSharedPitT(myDriver),
             finishedAt: myDriver.finishedAt ? Math.round(myDriver.finishedAt + this.serverOffsetMs) : 0,
             formationAt: myDriver.formationAt ? Math.round(myDriver.formationAt + this.serverOffsetMs) : 0,
+            qualiMs: myDriver.qualiMs ?? 0,
             ...(held && { grid: held.order, gridAt: held.at }),
+            ...(quali && { quali: quali.times, qualiAt: quali.at }),
           }),
         });
         if (!res.ok) return;
@@ -454,6 +474,9 @@ export class MultiplayerService {
             formationAt?: number;
             grid?: number[];
             gridAt?: number;
+            qualiMs?: number;
+            quali?: number[];
+            qualiAt?: number;
           }>;
           serverNow?: number;
         };
@@ -533,6 +556,8 @@ export class MultiplayerService {
           if (sim.racePhase === 'formation' || sim.racePhase === 'countdown') {
             const doneAt = peer.formationAt ? peer.formationAt - this.serverOffsetMs : 0;
             drv.formationAt = doneAt && doneAt >= sim.raceStartedAt ? doneAt : undefined;
+            drv.peerQualiDone = peer.totalProgress >= sim.qualiLaps;
+            if (!sim.qualiClosed) drv.qualiMs = peer.qualiMs || undefined;
           }
           // Waktu finis dari server supaya urutan sama di semua layar; tanpa itu pakai saat finisnya terlihat di sini
           if (peer.lap <= sim.totalLaps) drv.finishedAt = undefined;
@@ -571,23 +596,34 @@ export class MultiplayerService {
   }
 
   /**
-   * AI disimulasikan sendiri di tiap layar, jadi urutan tibanya beda: satu grid dipakai bersama. Diambil dari baris host,
-   * lalu sessionId terkecil; kalau belum ada, pemimpin (host yang ikut balapan, atau sessionId pemain terkecil) menetapkannya.
+   * AI disimulasikan sendiri di tiap layar, jadi waktu kualifikasi dan urutannya beda: satu hasil dan satu grid dipakai
+   * bersama. Diambil dari baris host, lalu sessionId terkecil; kalau belum ada, pemimpin (host yang ikut balapan, atau
+   * sessionId pemain terkecil) menetapkannya.
    */
-  private syncGrid(sim: RaceSimulation, roomCode: string, rows: Array<{ sessionId: string; grid?: number[]; gridAt?: number }>, peerIds: string[], spectating: boolean): void {
+  private syncGrid(sim: RaceSimulation, roomCode: string, rows: SharedRow[], peerIds: string[], spectating: boolean): void {
     if (sim.racePhase !== 'formation' && sim.racePhase !== 'countdown') return;
     const hostId = this.lastRooms.find((r) => r.roomCode === roomCode)?.hostSessionId ?? '';
     const rank = (id: string) => (id === hostId ? '' : id);
     // Hanya baris host dan peserta balapan ini; penonton tidak ikut menentukan grid
     const trusted = new Set([hostId, this.httpSessionId, ...peerIds]);
-    const shared = rows
-      .filter((r) => trusted.has(r.sessionId) && Array.isArray(r.grid) && r.gridAt && this.gridInThisRace(r.gridAt, sim))
-      .sort((a, b) => (rank(a.sessionId) < rank(b.sessionId) ? -1 : 1))[0];
-    let next = shared ? { order: shared.grid!, at: shared.gridAt! } : this.grid && this.gridInThisRace(this.grid.at, sim) ? this.grid : null;
-    if (!next && !spectating) {
-      const players = [this.httpSessionId, ...peerIds].sort();
-      const leader = players.includes(hostId) ? hostId : players[0];
-      const order = leader === this.httpSessionId ? sim.formationResult() : null;
+    const shared = (list: 'grid' | 'quali', time: 'gridAt' | 'qualiAt') =>
+      rows
+        .filter((r) => trusted.has(r.sessionId) && Array.isArray(r[list]) && r[time] && this.gridInThisRace(r[time], sim))
+        .sort((a, b) => (rank(a.sessionId) < rank(b.sessionId) ? -1 : 1))[0];
+    const players = [this.httpSessionId, ...peerIds].sort();
+    const leading = !spectating && (players.includes(hostId) ? hostId : players[0]) === this.httpSessionId;
+
+    const result = shared('quali', 'qualiAt');
+    const times = result ? result.quali! : leading ? sim.qualiResult() : null;
+    if (times && (!this.quali || !this.gridInThisRace(this.quali.at, sim) || times.some((ms, i) => ms !== this.quali!.times[i]))) {
+      this.quali = { times, at: result ? result.qualiAt! : Math.round(this.serverNow()) };
+      sim.applyQuali(times, (this.serverNow() - this.quali.at) / 1000);
+    }
+
+    const row = shared('grid', 'gridAt');
+    let next = row ? { order: row.grid!, at: row.gridAt! } : this.grid && this.gridInThisRace(this.grid.at, sim) ? this.grid : null;
+    if (!next && leading) {
+      const order = sim.formationResult();
       if (order) next = { order, at: Math.round(this.serverNow()) };
     }
     if (!next) return;
@@ -612,6 +648,7 @@ export class MultiplayerService {
     }
     this.httpPeerSlots.clear();
     this.grid = null;
+    this.quali = null;
   }
 
   public async connect(
